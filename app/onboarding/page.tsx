@@ -578,7 +578,7 @@ export default function OnboardingPage() {
             <div className="space-y-4">
               <div>
                 <p className="eyebrow text-[#d46b4f]">03 / Services</p>
-                <h2 className="mt-2 text-3xl lg:text-4xl font-medium tracking-[-.06em]">What do you offer?</h2>
+                <h2 className="mt-2 text-3xl lg:text-4xl font-medium tracking-[-.06em]">What type of service do you offer?</h2>
                 <p className="mt-1 text-sm text-[#756f69]">
                   Choose every service clients can book with you. You can adjust prices and add custom services inside the dashboard anytime.
                 </p>
