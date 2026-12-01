@@ -7,7 +7,7 @@ import { fileURLToPath } from 'url'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const root = join(__dirname, '..')
-const src = join(root, 'public', 'booka_logo.png')
+const src = join(root, 'public', 'icon.svg')
 const outDir = join(root, 'public', 'icons')
 
 mkdirSync(outDir, { recursive: true })
@@ -19,9 +19,10 @@ const sizes = [
 
 for (const { name, size } of sizes) {
   await sharp(src)
+    .flatten({ background: { r: 255, g: 255, b: 255, alpha: 1 } })
     .resize(size, size, {
       fit: 'contain',
-      background: { r: 248, g: 245, b: 240, alpha: 1 }, // Canvas #f8f5f0
+      background: { r: 255, g: 255, b: 255, alpha: 1 },
     })
     .png()
     .toFile(join(outDir, name))
@@ -31,19 +32,20 @@ for (const { name, size } of sizes) {
 // Maskable icon — adds padding so the logo isn't clipped by Android's mask
 // Safe zone = 80% of icon, so we resize to 80% and pad the rest
 await sharp(src)
+  .flatten({ background: { r: 255, g: 255, b: 255, alpha: 1 } })
   .resize(Math.round(512 * 0.8), Math.round(512 * 0.8), {
     fit: 'contain',
-    background: { r: 212, g: 107, b: 79, alpha: 1 }, // Coral #d46b4f background
+    background: { r: 255, g: 255, b: 255, alpha: 1 },
   })
   .extend({
     top: Math.round(512 * 0.1),
     bottom: Math.round(512 * 0.1),
     left: Math.round(512 * 0.1),
     right: Math.round(512 * 0.1),
-    background: { r: 212, g: 107, b: 79, alpha: 1 }, // Coral #d46b4f
+    background: { r: 255, g: 255, b: 255, alpha: 1 },
   })
   .png()
   .toFile(join(outDir, 'icon-maskable-512x512.png'))
 
-console.log('✓ Generated icon-maskable-512x512.png (coral background, safe zone padded)')
+console.log('✓ Generated icon-maskable-512x512.png (white background, safe zone padded)')
 console.log('\n🎉 All PWA icons generated in public/icons/')
