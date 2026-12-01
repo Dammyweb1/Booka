@@ -46,4 +46,16 @@ await sharp(src)
   .toFile(join(outDir, 'icon-maskable-512x512.png'))
 
 console.log('✓ Generated icon-maskable-512x512.png (rounded black logo, safe zone padded)')
-console.log('\n🎉 All PWA icons generated in public/icons/')
+
+// Apple touch icon (180x180, solid #1e1c1a background so iOS applies its own mask cleanly)
+await sharp(src)
+  .resize(180, 180, {
+    fit: 'contain',
+    background: { r: 30, g: 28, b: 26, alpha: 1 },
+  })
+  .flatten({ background: '#1e1c1a' })
+  .png()
+  .toFile(join(root, 'public', 'apple-icon.png'))
+
+console.log('✓ Generated public/apple-icon.png (180x180)')
+console.log('\n🎉 All PWA icons generated in public/icons/ and public/apple-icon.png')

@@ -1208,7 +1208,9 @@ begin
 end;
 $$;
 
-create or replace function public.admin_daily_activity()
+drop function if exists public.admin_daily_activity();
+
+create or replace function public.admin_daily_activity(p_since date default null)
 returns table (
   activity_date date,
   paid_bookings bigint,
@@ -1227,8 +1229,16 @@ begin
   select days.activity_date::date,
     count(a.id) filter (where a.payment_status = 'paid')::bigint,
     coalesce(sum(a.deposit_paid_kobo) filter (where a.payment_status = 'paid'), 0)::bigint
-  from generate_series(current_date - 13, current_date, interval '1 day') as days(activity_date)
-  left join public.appointments a on a.created_at::date = days.activity_date::date
+  from generate_series(
+    coalesce(
+      p_since,
+      (select min(a.appointment_date) from public.appointments a where a.appointment_date <= current_date),
+      current_date
+    ),
+    current_date,
+    interval '1 day'
+  ) as days(activity_date)
+  left join public.appointments a on a.appointment_date = days.activity_date::date
   group by days.activity_date
   order by days.activity_date;
 end;
@@ -1240,8 +1250,8 @@ revoke all on function public.admin_update_platform_settings(numeric, numeric, b
 grant execute on function public.admin_update_platform_settings(numeric, numeric, boolean) to authenticated;
 revoke all on function public.admin_list_audit_logs(integer, integer, text, text) from public, anon;
 grant execute on function public.admin_list_audit_logs(integer, integer, text, text) to authenticated;
-revoke all on function public.admin_daily_activity() from public, anon;
-grant execute on function public.admin_daily_activity() to authenticated;
+revoke all on function public.admin_daily_activity(date) from public, anon;
+grant execute on function public.admin_daily_activity(date) to authenticated;
 revoke all on function public.admin_update_studio_fees(text, numeric, numeric, text) from public, anon;
 grant execute on function public.admin_update_studio_fees(text, numeric, numeric, text) to authenticated;
 
@@ -1516,7 +1526,8 @@ begin
     count(a.id) filter (where a.payment_status = 'paid')::bigint,
     coalesce(sum(a.deposit_paid_kobo) filter (where a.payment_status = 'paid'), 0)::bigint
   from public.appointments a
-  where p_since is null or a.appointment_date >= p_since;
+  where a.appointment_date <= current_date
+    and (p_since is null or a.appointment_date >= p_since);
 end;
 $$;
 

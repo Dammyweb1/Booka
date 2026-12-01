@@ -137,7 +137,7 @@ export default function AdminOverviewPage() {
           : new Date(Date.now() - Number(range) * 24 * 60 * 60 * 1000).toISOString().slice(0, 10)
         const [statsResult, activityResult, studiosResult, bookingsResult] = await Promise.all([
           supabase.rpc('admin_overview_stats', { p_since: since }),
-          supabase.rpc('admin_daily_activity'),
+          supabase.rpc('admin_daily_activity', { p_since: since }),
           supabase.rpc('admin_list_studios'),
           supabase.rpc('admin_list_bookings', { p_limit: 8 }),
         ])
@@ -258,6 +258,7 @@ export default function AdminOverviewPage() {
   const depositActivityValues = dailyActivity.map((activity) => Number(activity.paid_deposits_kobo))
   const paidActivityTotal = paidActivityValues.reduce((total, value) => total + value, 0)
   const depositsActivityTotal = depositActivityValues.reduce((total, value) => total + value, 0)
+  const activityPeriodLabel = range === 'all' ? 'all time' : `last ${range} days`
 
   return (
     <div className="min-w-0 flex-1 p-4 text-[#1e1c1a] sm:p-8 lg:p-10">
@@ -305,14 +306,14 @@ export default function AdminOverviewPage() {
         <div className="rounded-2xl border border-[#ded8cf] bg-white p-5 shadow-sm sm:p-6">
           <p className="text-xs font-medium text-[#756f69]">Paid bookings</p>
           <p className="mt-4 font-mono text-3xl font-semibold">{isLoading ? '—' : stats?.paid_booking_count ?? 0}</p>
-          <p className="mt-2 text-xs text-[#756f69]">Verified by Paystack</p>
+          <p className="mt-2 text-xs text-[#756f69]">{activityPeriodLabel} · verified by Paystack</p>
         </div>
         <div className="rounded-2xl border border-[#ded8cf] bg-white p-5 shadow-sm sm:p-6">
           <p className="text-xs font-medium text-[#756f69]">Deposits collected</p>
           <p className="mt-4 break-words font-mono text-2xl font-semibold sm:text-3xl">
             {isLoading ? '—' : formatNaira(Number(stats?.paid_deposits_kobo ?? 0) / 100)}
           </p>
-          <p className="mt-2 text-xs text-[#756f69]">Successful booking payments</p>
+          <p className="mt-2 text-xs text-[#756f69]">{activityPeriodLabel} · successful booking payments</p>
         </div>
       </div>
 
@@ -320,7 +321,7 @@ export default function AdminOverviewPage() {
         <div className="flex flex-col gap-3 border-b border-[#f0ece4] pb-4 sm:flex-row sm:items-end sm:justify-between">
           <div>
             <p className="text-[10px] font-mono uppercase tracking-[0.18em] text-[#9b563c]">
-              Daily performance · last 14 days
+              Daily performance · {activityPeriodLabel}
             </p>
             <h2 className="mt-2 text-lg font-semibold">Booking trends</h2>
             <p className="mt-1 text-xs text-[#756f69]">Daily paid bookings and verified deposit activity.</p>
@@ -343,14 +344,16 @@ export default function AdminOverviewPage() {
                     {new Intl.NumberFormat('en-NG').format(paidActivityTotal)}
                   </p>
                 </div>
-                <span className="rounded-full bg-white px-2.5 py-1 text-[10px] font-medium text-[#756f69]">14-day total</span>
+                <span className="rounded-full bg-white px-2.5 py-1 text-[10px] font-medium text-[#756f69]">
+                  {range === 'all' ? 'All-time total' : `${range}-day total`}
+                </span>
               </div>
               <div className="mt-5">
                 <Sparkline
                   values={paidActivityValues}
                   color="#39478f"
                   gradientId="paid-activity-gradient"
-                  label="Daily paid booking trend for the last 14 days"
+                  label={`Daily paid booking trend for ${activityPeriodLabel}`}
                 />
               </div>
               <div className="mt-2 flex justify-between text-[10px] text-[#8c847c]">
@@ -367,14 +370,16 @@ export default function AdminOverviewPage() {
                     {formatNaira(depositsActivityTotal / 100)}
                   </p>
                 </div>
-                <span className="rounded-full bg-white px-2.5 py-1 text-[10px] font-medium text-[#756f69]">14-day total</span>
+                <span className="rounded-full bg-white px-2.5 py-1 text-[10px] font-medium text-[#756f69]">
+                  {range === 'all' ? 'All-time total' : `${range}-day total`}
+                </span>
               </div>
               <div className="mt-5">
                 <Sparkline
                   values={depositActivityValues}
                   color="#a33b83"
                   gradientId="deposit-activity-gradient"
-                  label="Daily verified deposits trend for the last 14 days"
+                  label={`Daily verified deposits trend for ${activityPeriodLabel}`}
                 />
               </div>
               <div className="mt-2 flex justify-between text-[10px] text-[#8c847c]">
