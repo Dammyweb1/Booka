@@ -19,10 +19,9 @@ const sizes = [
 
 for (const { name, size } of sizes) {
   await sharp(src)
-    .flatten({ background: { r: 30, g: 28, b: 26, alpha: 1 } })
     .resize(size, size, {
       fit: 'contain',
-      background: { r: 30, g: 28, b: 26, alpha: 1 },
+      background: { r: 0, g: 0, b: 0, alpha: 0 },
     })
     .png()
     .toFile(join(outDir, name))
@@ -32,20 +31,19 @@ for (const { name, size } of sizes) {
 // Maskable icon — adds padding so the logo isn't clipped by Android's mask
 // Safe zone = 80% of icon, so we resize to 80% and pad the rest
 await sharp(src)
-  .flatten({ background: { r: 30, g: 28, b: 26, alpha: 1 } })
   .resize(Math.round(512 * 0.8), Math.round(512 * 0.8), {
     fit: 'contain',
-    background: { r: 30, g: 28, b: 26, alpha: 1 },
+    background: { r: 0, g: 0, b: 0, alpha: 0 },
   })
   .extend({
     top: Math.round(512 * 0.1),
     bottom: Math.round(512 * 0.1),
     left: Math.round(512 * 0.1),
     right: Math.round(512 * 0.1),
-    background: { r: 30, g: 28, b: 26, alpha: 1 },
+    background: { r: 0, g: 0, b: 0, alpha: 0 },
   })
   .png()
   .toFile(join(outDir, 'icon-maskable-512x512.png'))
 
-console.log('✓ Generated icon-maskable-512x512.png (black background, safe zone padded)')
+console.log('✓ Generated icon-maskable-512x512.png (rounded black logo, safe zone padded)')
 console.log('\n🎉 All PWA icons generated in public/icons/')
