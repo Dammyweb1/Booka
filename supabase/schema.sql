@@ -2281,6 +2281,17 @@ begin
     p_assigned_admin_id, auth.uid()
   ) returning id into ticket_id;
 
+  if p_business_id is not null then
+    insert into public.notifications (id, business_id, title, message, type)
+    values (
+      'ticket-' || ticket_id::text || '-' || floor(extract(epoch from clock_timestamp()) * 1000)::bigint::text,
+      p_business_id,
+      'Support ticket #' || ticket_id::text,
+      btrim(p_subject) || ' (' || p_priority || ' priority)',
+      'alert'
+    );
+  end if;
+
   return ticket_id;
 end;
 $$;
@@ -2362,6 +2373,29 @@ begin
     updated_by = auth.uid(), updated_at = now(),
     resolved_at = case when p_status in ('resolved', 'closed') then coalesce(resolved_at, now()) else null end
   where id = p_ticket_id;
+
+  if before_row.business_id is not null and (
+    before_row.status is distinct from p_status
+    or before_row.resolution is distinct from nullif(btrim(coalesce(p_resolution, '')), '')
+  ) then
+    insert into public.notifications (id, business_id, title, message, type)
+    values (
+      'ticket-upd-' || p_ticket_id::text || '-' || floor(extract(epoch from clock_timestamp()) * 1000)::bigint::text,
+      before_row.business_id,
+      case
+        when p_status in ('resolved', 'closed') then 'Support ticket #' || p_ticket_id::text || ' ' || p_status
+        else 'Support ticket #' || p_ticket_id::text || ' updated'
+      end,
+      before_row.subject || ' — Status: ' || replace(p_status, '_', ' ') ||
+      case
+        when nullif(btrim(coalesce(p_resolution, '')), '') is not null
+          then '. ' || left(btrim(p_resolution), 160)
+        else ''
+      end,
+      'alert'
+    );
+  end if;
+
   insert into public.platform_audit_logs(event_type, actor_id, actor_email, entity_type, entity_id, summary, details)
   values ('support_ticket_updated', auth.uid(), coalesce(actor_email, 'Unknown admin'), 'support_ticket',
     p_ticket_id::text, 'Updated support ticket: ' || before_row.subject || '.',
@@ -2664,3 +2698,101 @@ end;
 $$;
 revoke all on function public.admin_list_platform_admins_v2() from public, anon;
 grant execute on function public.admin_list_platform_admins_v2() to authenticated;
+
+-- =========================================================================
+-- BUSINESS OWNER SUPPORT TICKETS (SCOPED TO OWNER'S BUSINESS)
+-- =========================================================================
+
+create or replace function public.owner_list_support_tickets()
+returns table (
+  ticket_id bigint,
+  subject text,
+  description text,
+  category text,
+  priority text,
+  status text,
+  resolution text,
+  created_at timestamptz,
+  updated_at timestamptz,
+  resolved_at timestamptz
+)
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_business_id text;
+begin
+  if auth.uid() is null then
+    raise exception 'Not authenticated' using errcode = '42501';
+  end if;
+
+  select b.business_id into v_business_id
+  from public.businesses b
+  where b.owner_id = auth.uid();
+
+  if v_business_id is null then
+    return;
+  end if;
+
+  return query
+  select t.id, t.subject, t.description, t.category, t.priority, t.status,
+    t.resolution, t.created_at, t.updated_at, t.resolved_at
+  from public.platform_support_tickets t
+  where t.business_id = v_business_id
+  order by t.updated_at desc
+  limit 200;
+end;
+$$;
+
+create or replace function public.owner_create_support_ticket(
+  p_subject text,
+  p_description text,
+  p_category text default 'general',
+  p_priority text default 'normal'
+)
+returns bigint
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_business record;
+  v_ticket_id bigint;
+begin
+  if auth.uid() is null then
+    raise exception 'Not authenticated' using errcode = '42501';
+  end if;
+
+  select b.business_id, b.owner_name, b.email, b.phone
+  into v_business
+  from public.businesses b
+  where b.owner_id = auth.uid();
+
+  if not found then
+    raise exception 'Business profile not found' using errcode = '42501';
+  end if;
+
+  if length(btrim(coalesce(p_subject, ''))) not between 3 and 160
+    or length(btrim(coalesce(p_description, ''))) not between 3 and 5000
+    or p_category is null or p_category not in ('general', 'booking', 'payment', 'payout', 'verification', 'account')
+    or p_priority is null or p_priority not in ('low', 'normal', 'high', 'urgent') then
+    raise exception 'Invalid support ticket details';
+  end if;
+
+  insert into public.platform_support_tickets (
+    subject, description, category, priority, business_id,
+    customer_name, customer_email, customer_phone, created_by
+  ) values (
+    btrim(p_subject), btrim(p_description), p_category, p_priority, v_business.business_id,
+    v_business.owner_name, v_business.email, nullif(btrim(coalesce(v_business.phone, '')), ''), auth.uid()
+  ) returning id into v_ticket_id;
+
+  return v_ticket_id;
+end;
+$$;
+
+revoke all on function public.owner_list_support_tickets() from public, anon;
+grant execute on function public.owner_list_support_tickets() to authenticated;
+revoke all on function public.owner_create_support_ticket(text, text, text, text) from public, anon;
+grant execute on function public.owner_create_support_ticket(text, text, text, text) to authenticated;

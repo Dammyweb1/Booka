@@ -43,7 +43,7 @@ export default function ConfirmationExpiredPage() {
         <Logo />
         <h1 className="mt-10 text-3xl font-medium tracking-[-.05em]">Confirmation link expired</h1>
         <p className="mt-3 text-sm leading-6 text-[#756f69]">
-          Signup confirmation links are valid for 15 minutes and can only be used once. Enter your email to request a
+          Signup confirmation links are valid for 24 hours and can only be used once. Enter your email to request a
           new link.
         </p>
 

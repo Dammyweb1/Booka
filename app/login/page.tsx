@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { ArrowRight, Eye, EyeOff } from 'lucide-react'
@@ -14,7 +14,14 @@ export default function LoginPage() {
   const [showPassword, setShowPassword] = useState(false)
   const [isLoading, setIsLoading] = useState(false)
   const [loginError, setLoginError] = useState('')
+  const [emailConfirmed, setEmailConfirmed] = useState(false)
   const supa = createSupabaseClient()
+
+  useEffect(() => {
+    if (typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('confirmed') === '1') {
+      setEmailConfirmed(true)
+    }
+  }, [])
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -29,7 +36,7 @@ export default function LoginPage() {
         console.error('Login error:', error.message)
         setLoginError(
           error.message === 'Invalid login credentials'
-            ? 'Supabase could not verify this email and password. Check the exact email and password used during registration, confirm the account exists in this project under Authentication → Users, and complete email confirmation if required. If you still cannot sign in, use password recovery.'
+            ? 'Your email or password is incorrect. Please check your credentials and try again.'
             : error.message
         )
         return
@@ -90,6 +97,12 @@ export default function LoginPage() {
           <p className="eyebrow text-[#d46b4f]">Owner Portal</p>
           <h2 className="mt-3 text-4xl font-medium tracking-[-.06em]">Good to see you.</h2>
           <p className="mt-2 text-sm text-[#8c847c]">Log in to manage your bookings and clients.</p>
+
+          {emailConfirmed && !loginError && (
+            <p role="status" className="mt-5 rounded-xl border border-[#c7decb] bg-[#e7f2ea] px-4 py-3 text-sm leading-6 text-[#3b6649]">
+              Your email has been confirmed. You can now log in to your backoffice.
+            </p>
+          )}
 
           {loginError && (
             <p role="alert" className="mt-5 rounded-xl bg-[#fff0eb] px-4 py-3 text-sm leading-6 text-[#a9432e]">

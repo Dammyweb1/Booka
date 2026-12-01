@@ -452,10 +452,6 @@ export default function OnboardingPage() {
                 onSubmit={(e) => {
                   e.preventDefault()
                   setSubmitError('')
-                  if (!businessData.logoUrl) {
-                    setSubmitError('Upload your business logo before continuing.')
-                    return
-                  }
                   if (!businessData.address.trim()) {
                     setSubmitError('Enter your business address before continuing.')
                     return
@@ -473,7 +469,7 @@ export default function OnboardingPage() {
               >
                 {/* Upload Logo Card */}
                 <div>
-                  <span className="mb-1 block text-sm font-medium">Brand logo <span className="text-[#d46b4f]">*</span></span>
+                  <span className="mb-1 block text-sm font-medium">Brand logo <span className="text-xs font-normal text-[#8c847c]">(optional)</span></span>
                   <div className="flex items-center gap-4 rounded-2xl border border-dashed border-[#ded8cf] bg-[#fffaf8] p-3">
                     <div className="relative flex size-12 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-[#ded8cf] bg-white">
                       {businessData.logoUrl ? (
@@ -489,7 +485,7 @@ export default function OnboardingPage() {
                       </div>
                       <label className="cursor-pointer rounded-full border border-[#ded8cf] bg-white px-3.5 py-1.5 text-xs font-semibold text-[#1e1c1a] shadow-sm transition hover:border-[#d46b4f] hover:text-[#d46b4f]">
                         <span>{businessData.logoUrl ? 'Change logo' : 'Upload logo'}</span>
-                        <input type="file" accept="image/*" onChange={handleLogoUpload} className="hidden" aria-required="true" />
+                        <input type="file" accept="image/*" onChange={handleLogoUpload} className="hidden" />
                       </label>
                     </div>
                   </div>

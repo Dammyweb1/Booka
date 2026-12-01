@@ -9,6 +9,7 @@ import {
   Clock3,
   CreditCard,
   Download,
+  LifeBuoy,
   Search,
   Wallet,
 } from 'lucide-react'
@@ -45,7 +46,13 @@ function escapeCsvCell(value: string) {
   return `"${safeValue.replace(/"/g, '""')}"`
 }
 
-export function PaymentsPanel({ appointments }: { appointments: Appointment[] }) {
+export function PaymentsPanel({
+  appointments,
+  onReportIssue,
+}: {
+  appointments: Appointment[]
+  onReportIssue?: (appointment: Appointment) => void
+}) {
   const [search, setSearch] = useState('')
   const [paymentFilter, setPaymentFilter] = useState<PaymentFilter>('Paid deposits')
   const [periodFilter, setPeriodFilter] = useState<PeriodFilter>('All time')
@@ -249,6 +256,7 @@ export function PaymentsPanel({ appointments }: { appointments: Appointment[] })
                     <th className="px-6 py-3.5">Reference</th>
                     <th className="px-6 py-3.5">Recorded</th>
                     <th className="px-6 py-3.5">Payment</th>
+                    {onReportIssue && <th className="px-6 py-3.5 text-right">Action</th>}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#f0ebe4]">
@@ -291,6 +299,17 @@ export function PaymentsPanel({ appointments }: { appointments: Appointment[] })
                             {isPaid ? 'Deposit paid' : 'Awaiting payment'}
                           </span>
                         </td>
+                        {onReportIssue && (
+                          <td className="px-6 py-4 text-right">
+                            <button
+                              type="button"
+                              onClick={() => onReportIssue(appointment)}
+                              className="inline-flex items-center gap-1.5 rounded-full border border-[#e5ddd4] bg-white px-3 py-1.5 text-[11px] font-semibold text-[#756f69] transition hover:border-[#d46b4f] hover:text-[#d46b4f]"
+                            >
+                              <LifeBuoy size={12} /> Report issue
+                            </button>
+                          </td>
+                        )}
                       </tr>
                     )
                   })}
@@ -328,6 +347,17 @@ export function PaymentsPanel({ appointments }: { appointments: Appointment[] })
                         {isPaid ? formatNairaFromKobo(appointment.deposit_paid_kobo) : '—'}
                       </p>
                     </div>
+                    {onReportIssue && (
+                      <div className="mt-3 flex justify-end border-t border-[#f0ebe4] pt-3">
+                        <button
+                          type="button"
+                          onClick={() => onReportIssue(appointment)}
+                          className="inline-flex items-center gap-1.5 rounded-full border border-[#e5ddd4] bg-white px-3 py-1.5 text-[11px] font-semibold text-[#756f69] transition hover:border-[#d46b4f] hover:text-[#d46b4f]"
+                        >
+                          <LifeBuoy size={12} /> Report issue
+                        </button>
+                      </div>
+                    )}
                   </article>
                 )
               })}

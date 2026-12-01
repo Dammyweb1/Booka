@@ -24,6 +24,7 @@ import {
   Globe,
   Layers,
   LayoutDashboard,
+  LifeBuoy,
   LogOut,
   Mail,
   Menu,
@@ -45,6 +46,8 @@ import { Logo } from '@/components/brand/logo'
 import { UsageChart } from '@/components/dashboard/usage-chart'
 import { PaymentsPanel } from '@/components/dashboard/payments-panel'
 import { ServicesPanel } from '@/components/dashboard/services-panel'
+import { SupportPanel } from '@/components/dashboard/support-panel'
+import { ReportIssueModal, type ReportIssueTarget } from '@/components/dashboard/report-issue-modal'
 import { INITIAL_SETTINGS } from '@/lib/store'
 import { createSupabaseClient } from '@/lib/supabase'
 import {
@@ -62,7 +65,8 @@ import { cn } from '@/lib/utils'
 
 export default function DashboardPage() {
   const router = useRouter()
-  const [activeTab, setActiveTab] = useState<'Overview' | 'Appointments' | 'Services' | 'Payments' | 'Clients' | 'Insights' | 'Settings'>('Overview')
+  const [activeTab, setActiveTab] = useState<'Overview' | 'Appointments' | 'Services' | 'Payments' | 'Clients' | 'Insights' | 'Support' | 'Settings'>('Overview')
+  const [reportIssueTarget, setReportIssueTarget] = useState<ReportIssueTarget | null>(null)
   const [notificationsOpen, setNotificationsOpen] = useState(false)
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const [isBeeping, setIsBeeping] = useState(false)
@@ -561,6 +565,7 @@ export default function DashboardPage() {
     { label: 'Payments' as const, icon: CreditCard },
     { label: 'Clients' as const, icon: Users },
     { label: 'Insights' as const, icon: BarChart3 },
+    { label: 'Support' as const, icon: LifeBuoy },
     { label: 'Settings' as const, icon: Settings },
   ]
 
@@ -1508,6 +1513,20 @@ export default function DashboardPage() {
                                     >
                                       <Ban size={14} /> Reject
                                     </button>
+
+                                    <div className="my-1 border-t border-[#f0ebe4]" />
+
+                                    {/* 5. Report issue */}
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setOpenActionDropdownId(null)
+                                        setReportIssueTarget({ category: 'booking', appointment: apt })
+                                      }}
+                                      className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-xs font-semibold text-[#1e1c1a] hover:bg-[#faf7f2] transition"
+                                    >
+                                      <LifeBuoy size={14} className="text-[#d46b4f]" /> Report issue
+                                    </button>
                                   </div>,
                                   document.body
                                 )}
@@ -1852,7 +1871,12 @@ export default function DashboardPage() {
             </div>
           )}
 
-          {activeTab === 'Payments' && <PaymentsPanel appointments={appointments} />}
+          {activeTab === 'Payments' && (
+            <PaymentsPanel
+              appointments={appointments}
+              onReportIssue={(appointment) => setReportIssueTarget({ category: 'payment', appointment })}
+            />
+          )}
 
           {/* ============================================================== */}
           {/* TAB 3: CLIENTS DIRECTORY                                       */}
@@ -2213,8 +2237,18 @@ export default function DashboardPage() {
               </form>
             </div>
           )}
+
+          {/* ============================================================== */}
+          {/* TAB 8: SUPPORT PAGE                                            */}
+          {/* ============================================================== */}
+          {activeTab === 'Support' && <SupportPanel refreshSignal={notifications.length} />}
         </div>
       </main>
+
+      <ReportIssueModal
+        target={reportIssueTarget}
+        onClose={() => setReportIssueTarget(null)}
+      />
     </div>
   )
 }

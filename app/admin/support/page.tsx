@@ -148,6 +148,35 @@ export default function AdminSupportPage() {
     }
   }, [])
 
+  const notifyBusinessOwner = async (payload: {
+    event: 'created' | 'resolved'
+    businessId: string
+    ticketId?: number
+    subject: string
+    description?: string
+    category?: string
+    priority?: string
+    status?: string
+    resolution?: string
+  }) => {
+    try {
+      const supabase = createSupabaseClient()
+      const { data } = await supabase.auth.getSession()
+      const token = data.session?.access_token
+      if (!token) return
+      await fetch('/api/admin/support/notify', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify(payload),
+      })
+    } catch {
+      // Non-blocking: in-app notification is already created in Supabase.
+    }
+  }
+
   const createTicket = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     setIsSaving(true)
@@ -157,18 +186,30 @@ export default function AdminSupportPage() {
       const supabase = createSupabaseClient()
       const { data: userData, error: userError } = await supabase.auth.getUser()
       if (userError || !userData.user) throw userError ?? new Error('Admin session expired.')
-      const { error } = await supabase.rpc('admin_create_support_ticket', {
+      const trimmedBusinessId = businessId.trim()
+      const { data: createdTicketId, error } = await supabase.rpc('admin_create_support_ticket', {
         p_subject: subject,
         p_description: description,
         p_category: category,
         p_priority: priority,
-        p_business_id: businessId.trim() || null,
+        p_business_id: trimmedBusinessId || null,
         p_customer_name: customerName.trim() || null,
         p_customer_email: customerEmail.trim() || null,
         p_customer_phone: customerPhone.trim() || null,
         p_assigned_admin_id: userData.user.id,
       })
       if (error) throw error
+      if (trimmedBusinessId) {
+        void notifyBusinessOwner({
+          event: 'created',
+          businessId: trimmedBusinessId,
+          ticketId: typeof createdTicketId === 'number' ? createdTicketId : undefined,
+          subject,
+          description,
+          category,
+          priority,
+        })
+      }
       setSubject('')
       setDescription('')
       setBusinessId('')
@@ -205,6 +246,20 @@ export default function AdminSupportPage() {
         p_resolution: resolution.trim() || null,
       })
       if (error) throw error
+      if (
+        ticket.business_id &&
+        ['resolved', 'closed'].includes(nextStatus) &&
+        ticket.status !== nextStatus
+      ) {
+        void notifyBusinessOwner({
+          event: 'resolved',
+          businessId: ticket.business_id,
+          ticketId: ticket.ticket_id,
+          subject: ticket.subject,
+          status: nextStatus,
+          resolution: resolution.trim() || undefined,
+        })
+      }
       setSuccessMessage(`Ticket #${ticket.ticket_id} updated.`)
       setResolutionDrafts((current) => {
         const next = { ...current }
