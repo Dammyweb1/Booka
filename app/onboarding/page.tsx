@@ -157,7 +157,7 @@ export default function OnboardingPage() {
       const emailAvailable = await checkBusinessEmailAvailability(email)
       if (!emailAvailable) {
         setSubmitError(duplicateEmailMessage)
-        setStep(1)
+        setStep(2)
         return
       }
 
@@ -187,7 +187,7 @@ export default function OnboardingPage() {
       if (error) {
         if (error.message.toLowerCase().includes('already registered')) {
           setSubmitError(duplicateEmailMessage)
-          setStep(1)
+          setStep(2)
           return
         }
         setSubmitError(error.message)
@@ -200,7 +200,7 @@ export default function OnboardingPage() {
 
       if (data.user.identities?.length === 0) {
         setSubmitError('This email may already be registered. Use another email address or log in to your existing account.')
-        setStep(1)
+        setStep(2)
         return
       }
 
@@ -255,7 +255,7 @@ export default function OnboardingPage() {
           </h1>
           <p className="mt-5 max-w-[360px] text-sm lg:text-base leading-6 lg:leading-7 text-white/60">
             {step === 1 && 'Set up your details and let customers discover your services with confidence.'}
-            {step === 2 && 'Upload your business logo, address, and secure your owner account.'}
+            {step === 2 && 'Upload your business logo, contact details, and secure your owner account.'}
             {step === 3 && 'Choose the services you offer to start accepting appointments immediately.'}
             {step === 4 && 'Your registration is complete. Log in to continue to your Booka backoffice.'}
           </p>
@@ -325,35 +325,19 @@ export default function OnboardingPage() {
 
               <form
                 className="space-y-3.5"
-                onSubmit={async (e) => {
+                onSubmit={(e) => {
                   e.preventDefault()
                   setSubmitError('')
                   if (
                     !businessData.businessName.trim() ||
                     !businessData.ownerFirstName.trim() ||
                     !businessData.ownerLastName.trim() ||
-                    !businessData.email.trim() ||
-                    !businessData.phone.trim()
+                    !businessData.address.trim()
                   ) {
                     setSubmitError('Complete all required fields before continuing.')
                     return
                   }
-                  setIsCheckingEmail(true)
-                  try {
-                    const emailAvailable = await checkBusinessEmailAvailability(businessData.email.trim())
-                    if (!emailAvailable) {
-                      setSubmitError(duplicateEmailMessage)
-                      return
-                    }
-                    setStep(2)
-                  } catch (error) {
-                    console.error('Business email availability check failed:', error)
-                    setSubmitError(
-                      error instanceof Error ? error.message : 'Could not verify this email address. Please try again.'
-                    )
-                  } finally {
-                    setIsCheckingEmail(false)
-                  }
+                  setStep(2)
                 }}
               >
                 {/* Business name - full width */}
@@ -392,6 +376,101 @@ export default function OnboardingPage() {
                   </label>
                 </div>
 
+                {/* Studio / business address */}
+                <label className="block space-y-1">
+                  <span className="text-sm font-medium">Studio / business address</span>
+                  <input
+                    required
+                    value={businessData.address}
+                    onChange={(e) => setBusinessData({ ...businessData, address: e.target.value })}
+                    placeholder="e.g. 14 Admiralty Way, Lekki Phase 1, Lagos"
+                    className="w-full rounded-[14px] border border-[#ded8cf] bg-white px-4 py-2.5 text-sm transition focus:border-[#d46b4f] focus:outline-none"
+                  />
+                </label>
+
+                <div className="pt-2 flex gap-3">
+                  <button
+                    type="submit"
+                    className="flex-1 inline-flex items-center justify-center gap-2 rounded-full bg-[#d46b4f] px-6 py-3 text-sm font-semibold text-white transition hover:bg-[#c6604f]"
+                  >
+                    Next: Profile & Security
+                    <ArrowRight size={15} />
+                  </button>
+                </div>
+              </form>
+            </div>
+          )}
+
+          {/* STEP 2: PROFILE & SECURITY (Logo upload, Email & Phone, Password, Confirm Password) */}
+          {step === 2 && (
+            <div className="space-y-4">
+              <div>
+                <p className="eyebrow text-[#d46b4f]">02 / Profile & Security</p>
+                <h2 className="mt-2 text-3xl lg:text-4xl font-medium tracking-[-.06em]">Profile & security.</h2>
+                <p className="mt-1 text-sm text-[#756f69]">
+                  Upload your brand logo, add your contact details, and set a password to secure your owner account.
+                </p>
+              </div>
+
+              <form
+                className="space-y-3.5"
+                onSubmit={async (e) => {
+                  e.preventDefault()
+                  setSubmitError('')
+                  if (!businessData.email.trim() || !businessData.phone.trim()) {
+                    setSubmitError('Enter your email address and phone number before continuing.')
+                    return
+                  }
+                  if (!businessData.password || !businessData.confirmPassword) {
+                    setSubmitError('Enter and confirm your password before continuing.')
+                    return
+                  }
+                  if (businessData.password !== businessData.confirmPassword) {
+                    setSubmitError('Your passwords do not match.')
+                    return
+                  }
+                  setIsCheckingEmail(true)
+                  try {
+                    const emailAvailable = await checkBusinessEmailAvailability(businessData.email.trim())
+                    if (!emailAvailable) {
+                      setSubmitError(duplicateEmailMessage)
+                      return
+                    }
+                    setStep(3)
+                  } catch (error) {
+                    console.error('Business email availability check failed:', error)
+                    setSubmitError(
+                      error instanceof Error ? error.message : 'Could not verify this email address. Please try again.'
+                    )
+                  } finally {
+                    setIsCheckingEmail(false)
+                  }
+                }}
+              >
+                {/* Upload Logo Card */}
+                <div>
+                  <span className="mb-1 block text-sm font-medium">Brand logo <span className="text-xs font-normal text-[#8c847c]">(optional)</span></span>
+                  <div className="flex items-center gap-4 rounded-2xl border border-dashed border-[#ded8cf] bg-[#fffaf8] p-3">
+                    <div className="relative flex size-12 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-[#ded8cf] bg-white">
+                      {businessData.logoUrl ? (
+                        <img src={businessData.logoUrl} alt="Logo preview" className="size-full object-contain p-1" />
+                      ) : (
+                        <Upload size={18} className="text-[#8c847c]" />
+                      )}
+                    </div>
+                    <div className="flex flex-1 items-center justify-between gap-3">
+                      <div>
+                        <p className="text-sm font-semibold text-[#1e1c1a]">Business Logo</p>
+                        <p className="text-xs text-[#8c847c]">PNG, JPG, or SVG for your booking page</p>
+                      </div>
+                      <label className="cursor-pointer rounded-full border border-[#ded8cf] bg-white px-3.5 py-1.5 text-xs font-semibold text-[#1e1c1a] shadow-sm transition hover:border-[#d46b4f] hover:text-[#d46b4f]">
+                        <span>{businessData.logoUrl ? 'Change logo' : 'Upload logo'}</span>
+                        <input type="file" accept="image/*" onChange={handleLogoUpload} className="hidden" />
+                      </label>
+                    </div>
+                  </div>
+                </div>
+
                 {/* Contact: Email & Phone beside each other */}
                 <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
                   <label className="block space-y-1">
@@ -421,87 +500,6 @@ export default function OnboardingPage() {
                     />
                   </label>
                 </div>
-
-                <div className="pt-2 flex gap-3">
-                  <button
-                    type="submit"
-                    disabled={isCheckingEmail}
-                    className="flex-1 inline-flex items-center justify-center gap-2 rounded-full bg-[#d46b4f] px-6 py-3 text-sm font-semibold text-white transition hover:bg-[#c6604f]"
-                  >
-                    {isCheckingEmail ? 'Checking email...' : 'Next: Profile & Security'}
-                    {!isCheckingEmail && <ArrowRight size={15} />}
-                  </button>
-                </div>
-              </form>
-            </div>
-          )}
-
-          {/* STEP 2: PROFILE & SECURITY (Logo upload, Address, Password, Confirm Password) */}
-          {step === 2 && (
-            <div className="space-y-4">
-              <div>
-                <p className="eyebrow text-[#d46b4f]">02 / Profile & Security</p>
-                <h2 className="mt-2 text-3xl lg:text-4xl font-medium tracking-[-.06em]">Profile & security.</h2>
-                <p className="mt-1 text-sm text-[#756f69]">
-                  Upload your brand logo, add your studio address, and set a password to secure your owner account.
-                </p>
-              </div>
-
-              <form
-                className="space-y-3.5"
-                onSubmit={(e) => {
-                  e.preventDefault()
-                  setSubmitError('')
-                  if (!businessData.address.trim()) {
-                    setSubmitError('Enter your business address before continuing.')
-                    return
-                  }
-                  if (!businessData.password || !businessData.confirmPassword) {
-                    setSubmitError('Enter and confirm your password before continuing.')
-                    return
-                  }
-                  if (businessData.password !== businessData.confirmPassword) {
-                    setSubmitError('Your passwords do not match.')
-                    return
-                  }
-                  setStep(3)
-                }}
-              >
-                {/* Upload Logo Card */}
-                <div>
-                  <span className="mb-1 block text-sm font-medium">Brand logo <span className="text-xs font-normal text-[#8c847c]">(optional)</span></span>
-                  <div className="flex items-center gap-4 rounded-2xl border border-dashed border-[#ded8cf] bg-[#fffaf8] p-3">
-                    <div className="relative flex size-12 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-[#ded8cf] bg-white">
-                      {businessData.logoUrl ? (
-                        <img src={businessData.logoUrl} alt="Logo preview" className="size-full object-contain p-1" />
-                      ) : (
-                        <Upload size={18} className="text-[#8c847c]" />
-                      )}
-                    </div>
-                    <div className="flex flex-1 items-center justify-between gap-3">
-                      <div>
-                        <p className="text-sm font-semibold text-[#1e1c1a]">Business Logo</p>
-                        <p className="text-xs text-[#8c847c]">PNG, JPG, or SVG for your booking page</p>
-                      </div>
-                      <label className="cursor-pointer rounded-full border border-[#ded8cf] bg-white px-3.5 py-1.5 text-xs font-semibold text-[#1e1c1a] shadow-sm transition hover:border-[#d46b4f] hover:text-[#d46b4f]">
-                        <span>{businessData.logoUrl ? 'Change logo' : 'Upload logo'}</span>
-                        <input type="file" accept="image/*" onChange={handleLogoUpload} className="hidden" />
-                      </label>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Studio / business address */}
-                <label className="block space-y-1">
-                  <span className="text-sm font-medium">Studio / business address</span>
-                  <input
-                    required
-                    value={businessData.address}
-                    onChange={(e) => setBusinessData({ ...businessData, address: e.target.value })}
-                    placeholder="e.g. 14 Admiralty Way, Lekki Phase 1, Lagos"
-                    className="w-full rounded-[14px] border border-[#ded8cf] bg-white px-4 py-2.5 text-sm transition focus:border-[#d46b4f] focus:outline-none"
-                  />
-                </label>
 
                 {/* Password & Confirm password beside each other */}
                 <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
@@ -564,9 +562,11 @@ export default function OnboardingPage() {
                   </button>
                   <button
                     type="submit"
-                    className="flex-1 inline-flex items-center justify-center gap-2 rounded-full bg-[#d46b4f] px-6 py-3 text-sm font-semibold text-white transition hover:bg-[#c6604f]"
+                    disabled={isCheckingEmail}
+                    className="flex-1 inline-flex items-center justify-center gap-2 rounded-full bg-[#d46b4f] px-6 py-3 text-sm font-semibold text-white transition hover:bg-[#c6604f] disabled:opacity-60"
                   >
-                    Next: Choose services <ArrowRight size={15} />
+                    {isCheckingEmail ? 'Checking email...' : 'Next: Choose services'}
+                    {!isCheckingEmail && <ArrowRight size={15} />}
                   </button>
                 </div>
               </form>
