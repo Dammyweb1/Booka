@@ -53,6 +53,7 @@ import { createSupabaseClient } from '@/lib/supabase'
 import {
   deleteService,
   loadBusinessWorkspace,
+  markNotificationAsRead,
   saveAppointments,
   saveBusinessSettings,
   saveNotifications,
@@ -235,6 +236,34 @@ export default function DashboardPage() {
       setPageError('')
     } catch (error) {
       setPageError(error instanceof Error ? error.message : 'Could not save notifications.')
+    }
+  }
+
+  const handleNotificationClick = async (notification: NotificationItem) => {
+    try {
+      if (!notification.read) {
+        await markNotificationAsRead(notification.id, businessId)
+        setNotifications((current) => current.map((item) =>
+          item.id === notification.id ? { ...item, read: true } : item
+        ))
+      }
+
+      setNotificationsOpen(false)
+      const title = notification.title.toLowerCase()
+      if (notification.type === 'booking') {
+        setActiveTab('Appointments')
+      } else if (notification.type === 'payment') {
+        setActiveTab('Payments')
+      } else if (title.includes('support ticket')) {
+        setActiveTab('Support')
+      } else if (title.includes('service')) {
+        setActiveTab('Services')
+      } else {
+        setActiveTab('Overview')
+      }
+      setPageError('')
+    } catch (error) {
+      setPageError(error instanceof Error ? error.message : 'Could not mark notification as read.')
     }
   }
 
@@ -889,8 +918,9 @@ export default function DashboardPage() {
           </aside>
         </div>
       )}
+      <div aria-hidden="true" className="hidden w-[262px] shrink-0 lg:block" />
       {/* Dark Sidebar Navigation */}
-      <aside className="hidden w-[262px] shrink-0 flex-col justify-between bg-[#211f1c] px-5 py-6 text-white lg:flex">
+      <aside className="fixed inset-y-0 left-0 z-40 hidden w-[262px] flex-col justify-between overflow-y-auto bg-[#211f1c] px-5 py-6 text-white lg:flex">
         <div>
           <Logo light href="/dashboard" />
           <nav className="mt-9">
@@ -962,8 +992,8 @@ export default function DashboardPage() {
       </aside>
 
       {/* Main Workspace Area */}
-      <main className="min-w-0 flex-1 flex flex-col">
-        <header className="flex w-full items-center justify-between border-b border-[#e5ddd4] px-4 py-4 text-[#211f1c] sm:px-8">
+      <main className="min-w-0 flex-1 flex flex-col pt-[73px]">
+        <header className="fixed inset-x-0 top-0 z-40 flex h-[73px] w-auto items-center justify-between border-b border-[#e5ddd4] bg-[#f3efe9]/95 px-4 py-4 text-[#211f1c] backdrop-blur-sm sm:px-8 lg:left-[262px]">
           <div className="flex items-center gap-3">
             {businessSettings.logoUrl ? (
               <button
@@ -1141,12 +1171,7 @@ export default function DashboardPage() {
             <div className="relative hidden lg:block" ref={notificationsRef}>
             <button
               type="button"
-              onClick={() => {
-                setNotificationsOpen(!notificationsOpen)
-                // Mark all read on open
-                const readList = notifications.map((n) => ({ ...n, read: true }))
-                persistNotifications(readList)
-              }}
+              onClick={() => setNotificationsOpen((open) => !open)}
               className={cn(
                 'relative grid size-10 place-items-center rounded-full bg-black/5 text-[#211f1c] transition-all',
                 isBeeping
@@ -1171,21 +1196,29 @@ export default function DashboardPage() {
                 </div>
                 <div className="mt-3 flex flex-col gap-2.5 max-h-72 overflow-y-auto">
                   {notifications.map((notif) => (
-                    <div
+                    <button
                       key={notif.id}
-                      className="flex gap-3 rounded-xl bg-[#f7eee8] p-3 text-left transition hover:bg-[#efe4dc]"
+                      type="button"
+                      onClick={() => void handleNotificationClick(notif)}
+                      aria-label={`${notif.title}, ${notif.read ? 'read' : 'unread'}`}
+                      className={cn(
+                        'flex w-full gap-3 rounded-xl p-3 text-left transition hover:bg-[#efe4dc]',
+                        notif.read ? 'bg-[#fbf8f4]' : 'bg-[#f7eee8]'
+                      )}
                     >
                       <span className="grid size-8 shrink-0 place-items-center rounded-full bg-[#d46b4f] text-white">
                         <CalendarDays size={14} />
                       </span>
                       <div className="flex-1 min-w-0">
                         <div className="flex items-center justify-between">
-                          <p className="text-xs font-semibold">{notif.title}</p>
+                          <p className={cn('text-xs font-semibold', notif.read ? 'text-[#756f69]' : 'text-[#1e1c1a]')}>
+                            {notif.title}
+                          </p>
                           <span className="text-[10px] text-[#8c847c]">{notif.time}</span>
                         </div>
                         <p className="mt-0.5 text-[11px] leading-4 text-[#756f69]">{notif.message}</p>
                       </div>
-                    </div>
+                    </button>
                   ))}
                 </div>
               </div>

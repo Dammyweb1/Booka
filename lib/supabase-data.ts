@@ -317,3 +317,13 @@ export async function saveNotifications(notifications: NotificationItem[], busin
   )
   requireNoError(error)
 }
+
+export async function markNotificationAsRead(notificationId: string, businessId: string) {
+  const supabase = createSupabaseClient()
+  const { error } = await supabase
+    .from('notifications')
+    .update({ read: true })
+    .eq('id', notificationId)
+    .eq('business_id', businessId)
+  requireNoError(error, 'Marking notification as read')
+}

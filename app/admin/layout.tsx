@@ -233,21 +233,22 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
           type="button"
           aria-label="Close navigation menu"
           onClick={() => setMobileNavOpen(false)}
-          className="fixed inset-0 z-30 bg-black/40 md:hidden"
+          className="fixed inset-0 z-30 bg-black/40 lg:hidden"
         />
       )}
+      <div aria-hidden="true" className="hidden w-64 shrink-0 lg:block" />
       {/* ========================================================================= */}
       {/* PERSISTENT FOREST DARK SIDEBAR                                            */}
       {/* ========================================================================= */}
-      <aside className={`fixed inset-y-0 left-0 z-40 flex h-dvh w-64 shrink-0 flex-col justify-between overflow-y-auto border-r border-[#203027] bg-[#141f19] p-5 text-[#f8f5f0] transition-transform md:sticky md:top-0 md:bottom-auto md:h-auto md:min-h-dvh md:self-stretch md:translate-x-0 ${mobileNavOpen ? 'translate-x-0' : '-translate-x-full'}`}>
+      <aside className={`fixed inset-y-0 left-0 z-40 flex h-dvh w-64 shrink-0 flex-col justify-between overflow-y-auto border-r border-[#203027] bg-[#141f19] p-5 text-[#f8f5f0] transition-transform lg:translate-x-0 ${mobileNavOpen ? 'translate-x-0' : '-translate-x-full'}`}>
         <div>
           {/* Logo & Category */}
           <div className="flex items-center justify-between pb-6 border-b border-white/10">
             <Logo light href="/admin" />
-            <button type="button" onClick={() => setMobileNavOpen(false)} aria-label="Close navigation" className="rounded-lg p-1 text-[#8ea396] hover:bg-white/10 md:hidden">
+            <button type="button" onClick={() => setMobileNavOpen(false)} aria-label="Close navigation" className="rounded-lg p-1 text-[#8ea396] hover:bg-white/10 lg:hidden">
               <X className="size-5" />
             </button>
-            <span className="hidden font-mono text-[9px] uppercase tracking-[0.2em] text-[#8ea396] md:inline">
+            <span className="hidden font-mono text-[9px] uppercase tracking-[0.2em] text-[#8ea396] lg:inline">
               MISSION CONTROL
             </span>
           </div>
@@ -336,7 +337,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
               type="button"
               onClick={() => setMobileNavOpen(true)}
               aria-label="Open navigation menu"
-              className="rounded-lg p-2 text-[#756f69] hover:bg-black/5 md:hidden"
+              className="rounded-lg p-2 text-[#756f69] hover:bg-black/5 lg:hidden"
             >
               <Menu className="size-5" />
             </button>

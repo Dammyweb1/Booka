@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 import { Bell } from 'lucide-react'
+import { useRouter } from 'next/navigation'
 import { createAdminSupabaseClient as createSupabaseClient } from '@/lib/supabase'
 import { playBeepSound, unlockBeepSound } from '@/lib/sound'
 
@@ -16,6 +17,7 @@ interface AdminNotification {
 }
 
 export function AdminNotificationBell() {
+  const router = useRouter()
   const [notifications, setNotifications] = useState<AdminNotification[]>([])
   const [isOpen, setIsOpen] = useState(false)
   const [errorMessage, setErrorMessage] = useState('')
@@ -171,36 +173,41 @@ export function AdminNotificationBell() {
 
   const unreadCount = notifications.filter((notification) => !notification.read_at).length
 
-  const handleOpen = async () => {
-    const nextOpen = !isOpen
-    setIsOpen(nextOpen)
-    if (!nextOpen || unreadCount === 0) return
+  const handleNotificationClick = async (notification: AdminNotification) => {
+    if (!notification.read_at) {
+      const readAt = new Date().toISOString()
+      const supabase = createSupabaseClient()
+      const { error } = await supabase
+        .from('admin_notifications')
+        .update({ read_at: readAt })
+        .eq('id', notification.id)
 
-    const readAt = new Date().toISOString()
-    const unreadIds = notifications.filter((notification) => !notification.read_at).map((notification) => notification.id)
-    const supabase = createSupabaseClient()
-    const { error } = await supabase
-      .from('admin_notifications')
-      .update({ read_at: readAt })
-      .in('id', unreadIds)
+      if (error) {
+        console.error('Could not mark admin notification as read:', error.message)
+        setErrorMessage('Could not mark this notification as read.')
+        return
+      }
 
-    if (error) {
-      console.error('Could not mark admin notifications as read:', error.message)
-      setErrorMessage('Could not mark notifications as read.')
-      return
+      setNotifications((current) => current.map((item) => (
+        item.id === notification.id ? { ...item, read_at: readAt } : item
+      )))
     }
 
-    setNotifications((current) => current.map((notification) => (
-      unreadIds.includes(notification.id) ? { ...notification, read_at: readAt } : notification
-    )))
     setErrorMessage('')
+    setIsOpen(false)
+    const destination = {
+      business_signup: '/admin/studios',
+      booking_payment: '/admin/split-ledger',
+      support_ticket: '/admin/support',
+    }[notification.event_type]
+    router.push(destination)
   }
 
   return (
     <div className="relative" ref={containerRef}>
       <button
         type="button"
-        onClick={() => void handleOpen()}
+        onClick={() => setIsOpen((open) => !open)}
         aria-label={`Notifications${unreadCount ? `, ${unreadCount} unread` : ''}`}
         aria-expanded={isOpen}
         className="relative rounded-xl p-2 text-[#756f69] transition hover:bg-black/5 hover:text-[#1e1c1a]"
@@ -228,12 +235,21 @@ export function AdminNotificationBell() {
             <ul className="max-h-[min(24rem,65vh)] overflow-y-auto divide-y divide-[#f0ece4]">
               {notifications.map((notification) => (
                 <li key={notification.id} className={`px-4 py-3 ${notification.read_at ? '' : 'bg-[#faf8f5]'}`}>
-                  <p className="text-xs font-semibold text-[#1e1c1a]">{notification.title}</p>
-                  <p className="mt-1 text-xs leading-relaxed text-[#756f69]">{notification.message}</p>
-                  <time className="mt-1.5 block text-[10px] text-[#8c847c]">
-                    {new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
-                      .format(new Date(notification.created_at))}
-                  </time>
+                  <button
+                    type="button"
+                    onClick={() => void handleNotificationClick(notification)}
+                    aria-label={`${notification.title}, ${notification.read_at ? 'read' : 'unread'}`}
+                    className="block w-full text-left"
+                  >
+                    <p className={`text-xs font-semibold ${notification.read_at ? 'text-[#756f69]' : 'text-[#1e1c1a]'}`}>
+                      {notification.title}
+                    </p>
+                    <p className="mt-1 text-xs leading-relaxed text-[#756f69]">{notification.message}</p>
+                    <time className="mt-1.5 block text-[10px] text-[#8c847c]">
+                      {new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
+                        .format(new Date(notification.created_at))}
+                    </time>
+                  </button>
                 </li>
               ))}
             </ul>
