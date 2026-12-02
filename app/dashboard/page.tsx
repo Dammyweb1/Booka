@@ -63,6 +63,29 @@ import { Appointment, Client, NotificationItem, BusinessSettings, Service } from
 import { playBeepSound } from '@/lib/sound'
 import { cn } from '@/lib/utils'
 
+const DEFAULT_TIMEZONE = 'West Africa Time (GMT+1)'
+const DEFAULT_CURRENCY = 'NGN (₦) — Nigerian Naira'
+const BUSINESS_DATE_FORMATTER = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'Africa/Lagos',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+})
+const NAIRA_FORMATTER = new Intl.NumberFormat('en-NG', {
+  style: 'currency',
+  currency: 'NGN',
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+})
+
+function restrictRegionalSettings(settings: BusinessSettings): BusinessSettings {
+  return {
+    ...settings,
+    timezone: DEFAULT_TIMEZONE,
+    currency: DEFAULT_CURRENCY,
+  }
+}
+
 export default function DashboardPage() {
   const router = useRouter()
   const [activeTab, setActiveTab] = useState<'Overview' | 'Appointments' | 'Services' | 'Payments' | 'Clients' | 'Insights' | 'Support' | 'Settings'>('Overview')
@@ -92,7 +115,7 @@ export default function DashboardPage() {
         const workspace = await loadBusinessWorkspace(userId)
         if (!active) return
         setBusinessId(workspace.businessId)
-        setBusinessSettings(workspace.settings)
+        setBusinessSettings(restrictRegionalSettings(workspace.settings))
         setServices(workspace.services)
         setAppointments(workspace.appointments)
         setClients(workspace.clients)
@@ -157,7 +180,7 @@ export default function DashboardPage() {
     const refresh = async () => {
       try {
         const workspace = await loadBusinessWorkspace(authUserId)
-        setBusinessSettings(workspace.settings)
+        setBusinessSettings(restrictRegionalSettings(workspace.settings))
         setServices(workspace.services)
         setAppointments(workspace.appointments)
         setClients(workspace.clients)
@@ -669,6 +692,34 @@ export default function DashboardPage() {
   const returningClientsPercent = clients.length
     ? Math.round((clients.filter((client) => client.totalBookings > 1).length / clients.length) * 100)
     : 0
+  const bookableAppointments = appointments.filter((appointment) => appointment.status !== 'Rejected')
+  const serviceBookingCounts = new Map<string, number>()
+  bookableAppointments.forEach((appointment) => {
+    const serviceName = appointment.serviceName.trim()
+    if (serviceName) {
+      serviceBookingCounts.set(serviceName, (serviceBookingCounts.get(serviceName) ?? 0) + 1)
+    }
+  })
+  const mostBookedService = [...serviceBookingCounts.entries()]
+    .sort((first, second) => second[1] - first[1])[0]
+  const todayBusinessDate = BUSINESS_DATE_FORMATTER.format(new Date())
+  const currentBusinessMonth = todayBusinessDate.slice(0, 7)
+  const paidBookingsThisMonth = appointments.filter((appointment) =>
+    appointment.payment_status === 'paid' &&
+    appointment.createdAt &&
+    BUSINESS_DATE_FORMATTER.format(new Date(appointment.createdAt)).slice(0, 7) === currentBusinessMonth
+  )
+  const depositsThisMonthKobo = paidBookingsThisMonth.reduce(
+    (total, appointment) => total + appointment.deposit_paid_kobo,
+    0
+  )
+  const todayAppointments = appointments.filter((appointment) =>
+    appointment.date === todayBusinessDate &&
+    appointment.status !== 'Rejected' &&
+    appointment.status !== 'Archived'
+  )
+  const paidBookingsToday = todayAppointments.filter((appointment) => appointment.payment_status === 'paid').length
+  const pendingBookingsToday = todayAppointments.filter((appointment) => appointment.status === 'Pending').length
   const paidCount = appointments.filter((a) => a.status === 'Paid' || a.payment_status === 'paid').length
   const confirmedCount = appointments.filter((a) => a.status === 'Confirmed').length
   const pendingCount = appointments.filter((a) => a.status === 'Pending').length
@@ -1964,29 +2015,33 @@ export default function DashboardPage() {
               <div className="rounded-[28px] border border-[#e5ddd4] bg-[#fffdf9] p-6 md:p-8 shadow-sm">
                 <h2 className="text-2xl font-semibold tracking-[-.04em]">Business Insights & Revenue Growth</h2>
                 <p className="mt-1 text-xs text-[#8c847c]">
-                  Operational performance metrics, peak hours, and customer retention insights.
+                  Verified deposits this month, today’s bookings, and your most-requested service.
                 </p>
 
                 <div className="mt-6 grid gap-5 md:grid-cols-3">
                   <div className="rounded-2xl bg-[#efe0d7] p-5">
-                    <p className="eyebrow text-[#9e503b]">Peak Performance</p>
-                    <h3 className="mt-2 text-xl font-semibold">Fridays & Saturdays</h3>
+                    <p className="eyebrow text-[#9e503b]">Verified Deposits This Month</p>
+                    <h3 className="mt-2 text-xl font-semibold">{NAIRA_FORMATTER.format(depositsThisMonthKobo / 100)}</h3>
                     <p className="mt-2 text-xs leading-5 text-[#756c64]">
-                      96% average capacity utilization. Recommend opening 2 additional slots on weekends.
+                      Across {paidBookingsThisMonth.length} paid {paidBookingsThisMonth.length === 1 ? 'booking' : 'bookings'} created this month.
                     </p>
                   </div>
                   <div className="rounded-2xl bg-[#e7f2ea] p-5">
-                    <p className="eyebrow text-[#528361]">Top Revenue Service</p>
-                    <h3 className="mt-2 text-xl font-semibold">Barbing & Grooming</h3>
+                    <p className="eyebrow text-[#528361]">Today’s Appointments</p>
+                    <h3 className="mt-2 text-xl font-semibold">
+                      {todayAppointments.length} {todayAppointments.length === 1 ? 'Booking' : 'Bookings'}
+                    </h3>
                     <p className="mt-2 text-xs leading-5 text-[#4e7d5d]">
-                      42% of net income this month. Average client ticket size: ₦8,500.
+                      {paidBookingsToday} paid {paidBookingsToday === 1 ? 'deposit' : 'deposits'} · {pendingBookingsToday} awaiting confirmation.
                     </p>
                   </div>
                   <div className="rounded-2xl bg-[#eee7ff] p-5">
-                    <p className="eyebrow text-[#7253cb]">Repeat Rate</p>
-                    <h3 className="mt-2 text-xl font-semibold">68% Client Retention</h3>
+                    <p className="eyebrow text-[#7253cb]">Most Booked Service · All Time</p>
+                    <h3 className="mt-2 text-xl font-semibold">{mostBookedService?.[0] ?? 'No bookings yet'}</h3>
                     <p className="mt-2 text-xs leading-5 text-[#5c4794]">
-                      42 clients booked more than twice this month. Customer loyalty is up 6.4%.
+                      {mostBookedService
+                        ? `${mostBookedService[1]} of ${bookableAppointments.length} recorded bookings.`
+                        : 'Your most-booked service will appear when you receive bookings.'}
                     </p>
                   </div>
                 </div>
@@ -2135,26 +2190,22 @@ export default function DashboardPage() {
                       <label className="field">
                         Timezone
                         <select
-                          value={businessSettings.timezone || 'West Africa Time (GMT+1)'}
+                          value={businessSettings.timezone}
                           onChange={(e) => setBusinessSettings({ ...businessSettings, timezone: e.target.value })}
                           className="w-full rounded-xl border border-[#ded8cf] bg-white px-4 py-3 text-sm outline-none"
                         >
-                          <option>West Africa Time (GMT+1)</option>
-                          <option>Greenwich Mean Time (GMT+0)</option>
-                          <option>Eastern Time (US & Canada)</option>
+                          <option>{DEFAULT_TIMEZONE}</option>
                         </select>
                       </label>
 
                       <label className="field">
                         Operating Currency
                         <select
-                          value={businessSettings.currency || 'NGN (₦) — Nigerian Naira'}
+                          value={businessSettings.currency}
                           onChange={(e) => setBusinessSettings({ ...businessSettings, currency: e.target.value })}
                           className="w-full rounded-xl border border-[#ded8cf] bg-white px-4 py-3 text-sm outline-none"
                         >
-                          <option>NGN (₦) — Nigerian Naira</option>
-                          <option>USD ($) — US Dollar</option>
-                          <option>GBP (£) — British Pound</option>
+                          <option>{DEFAULT_CURRENCY}</option>
                         </select>
                       </label>
                     </div>

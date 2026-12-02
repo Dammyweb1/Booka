@@ -304,9 +304,9 @@ export function PaymentsPanel({
                             <button
                               type="button"
                               onClick={() => onReportIssue(appointment)}
-                              className="inline-flex items-center gap-1.5 rounded-full border border-[#e5ddd4] bg-white px-3 py-1.5 text-[11px] font-semibold text-[#756f69] transition hover:border-[#d46b4f] hover:text-[#d46b4f]"
+                              className="inline-flex items-center gap-1 rounded-full border border-[#e5ddd4] bg-white px-2 py-0.5 text-[9px] font-semibold text-[#756f69] transition hover:border-[#d46b4f] hover:text-[#d46b4f]"
                             >
-                              <LifeBuoy size={12} /> Report issue
+                              <LifeBuoy size={10} /> Report issue
                             </button>
                           </td>
                         )}

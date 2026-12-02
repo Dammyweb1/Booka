@@ -7,7 +7,7 @@ import { playBeepSound, unlockBeepSound } from '@/lib/sound'
 
 interface AdminNotification {
   id: number
-  event_type: 'business_signup' | 'booking_payment'
+  event_type: 'business_signup' | 'booking_payment' | 'support_ticket'
   title: string
   message: string
   related_id: string

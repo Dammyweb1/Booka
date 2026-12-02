@@ -926,14 +926,20 @@ $$;
 
 create table if not exists public.admin_notifications (
   id bigint generated always as identity primary key,
-  event_type text not null check (event_type in ('business_signup', 'booking_payment')),
+  event_type text not null check (event_type in ('business_signup', 'booking_payment', 'support_ticket')),
   title text not null,
   message text not null,
-  business_id text references public.businesses(business_id) on delete set null,
+  business_id text references public.businesses(business_id) on delete cascade,
   related_id text not null,
   created_at timestamptz not null default now(),
   read_at timestamptz
 );
+
+alter table public.admin_notifications
+  drop constraint if exists admin_notifications_event_type_check;
+alter table public.admin_notifications
+  add constraint admin_notifications_event_type_check
+  check (event_type in ('business_signup', 'booking_payment', 'support_ticket'));
 
 create table if not exists public.platform_settings (
   singleton boolean primary key default true check (singleton),
@@ -1232,13 +1238,13 @@ begin
   from generate_series(
     coalesce(
       p_since,
-      (select min(a.appointment_date) from public.appointments a where a.appointment_date <= current_date),
+      (select min(a.created_at::date) from public.appointments a where a.created_at::date <= current_date),
       current_date
     ),
     current_date,
     interval '1 day'
   ) as days(activity_date)
-  left join public.appointments a on a.appointment_date = days.activity_date::date
+  left join public.appointments a on a.created_at::date = days.activity_date::date
   group by days.activity_date
   order by days.activity_date;
 end;
@@ -1526,8 +1532,7 @@ begin
     count(a.id) filter (where a.payment_status = 'paid')::bigint,
     coalesce(sum(a.deposit_paid_kobo) filter (where a.payment_status = 'paid'), 0)::bigint
   from public.appointments a
-  where a.appointment_date <= current_date
-    and (p_since is null or a.appointment_date >= p_since);
+  where (p_since is null or a.created_at::date >= p_since);
 end;
 $$;
 
@@ -2146,7 +2151,7 @@ create table if not exists public.platform_support_tickets (
     check (priority in ('low', 'normal', 'high', 'urgent')),
   status text not null default 'open'
     check (status in ('open', 'in_progress', 'waiting', 'resolved', 'closed')),
-  business_id text references public.businesses(business_id) on delete set null,
+  business_id text references public.businesses(business_id) on delete cascade,
   customer_name text,
   customer_email text,
   customer_phone text,
@@ -2163,6 +2168,58 @@ create index if not exists platform_support_tickets_status_idx
   on public.platform_support_tickets (status, priority, created_at desc);
 create index if not exists platform_support_tickets_business_idx
   on public.platform_support_tickets (business_id, created_at desc);
+alter table public.admin_notifications
+  drop constraint if exists admin_notifications_business_id_fkey;
+alter table public.admin_notifications
+  add constraint admin_notifications_business_id_fkey
+  foreign key (business_id) references public.businesses(business_id) on delete cascade;
+alter table public.platform_support_tickets
+  drop constraint if exists platform_support_tickets_business_id_fkey;
+alter table public.platform_support_tickets
+  add constraint platform_support_tickets_business_id_fkey
+  foreign key (business_id) references public.businesses(business_id) on delete cascade;
+
+-- Remove support records left behind by deleted demo business owners.
+with orphaned_tickets as (
+  select t.id
+  from public.platform_support_tickets t
+  left join public.businesses b on b.business_id = t.business_id
+  where (t.business_id is not null and b.business_id is null)
+     or (t.business_id is null and t.created_by is null)
+)
+delete from public.admin_notifications n
+using orphaned_tickets o
+where n.event_type = 'support_ticket'
+  and n.related_id = o.id::text;
+
+delete from public.platform_support_tickets t
+where (t.business_id is not null
+       and not exists (
+         select 1
+         from public.businesses b
+         where b.business_id = t.business_id
+       ))
+   or (t.business_id is null and t.created_by is null);
+
+delete from public.admin_notifications n
+where n.event_type = 'support_ticket'
+  and (
+    (n.business_id is not null
+     and not exists (
+       select 1
+       from public.businesses b
+       where b.business_id = n.business_id
+     ))
+    or (
+      n.business_id is null
+      and not exists (
+        select 1
+        from public.platform_support_tickets t
+        where t.id::text = n.related_id
+      )
+    )
+  );
+
 alter table public.platform_support_tickets enable row level security;
 revoke all on public.platform_support_tickets from public, anon, authenticated;
 
@@ -2764,7 +2821,7 @@ begin
     raise exception 'Not authenticated' using errcode = '42501';
   end if;
 
-  select b.business_id, b.owner_name, b.email, b.phone
+  select b.business_id, b.business_name, b.owner_name, b.email, b.phone
   into v_business
   from public.businesses b
   where b.owner_id = auth.uid();
@@ -2787,6 +2844,16 @@ begin
     btrim(p_subject), btrim(p_description), p_category, p_priority, v_business.business_id,
     v_business.owner_name, v_business.email, nullif(btrim(coalesce(v_business.phone, '')), ''), auth.uid()
   ) returning id into v_ticket_id;
+
+  insert into public.admin_notifications (
+    event_type, title, message, business_id, related_id
+  ) values (
+    'support_ticket',
+    'Support issue #' || v_ticket_id::text,
+    v_business.business_name || ': ' || btrim(p_subject),
+    v_business.business_id,
+    v_ticket_id::text
+  );
 
   return v_ticket_id;
 end;
