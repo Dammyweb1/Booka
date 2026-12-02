@@ -3,18 +3,20 @@ import { NextResponse } from 'next/server'
 
 const CONFIRMATION_WINDOW_MS = 24 * 60 * 60 * 1000
 
-function redirectTo(request: Request, path: string) {
-  return NextResponse.redirect(new URL(path, request.url))
-}
+export async function POST(request: Request) {
+  let body: { tokenHash?: string; email?: string; type?: string }
+  try {
+    body = (await request.json()) as { tokenHash?: string; email?: string; type?: string }
+  } catch {
+    return NextResponse.json({ error: 'Invalid request.' }, { status: 400 })
+  }
 
-export async function GET(request: Request) {
-  const url = new URL(request.url)
-  const tokenHash = url.searchParams.get('token_hash')
-  const email = url.searchParams.get('email')?.trim().toLowerCase()
-  const rawType = url.searchParams.get('type')?.trim().toLowerCase()
+  const tokenHash = typeof body.tokenHash === 'string' ? body.tokenHash.trim() : ''
+  const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : ''
+  const rawType = typeof body.type === 'string' ? body.type.trim().toLowerCase() : ''
 
   if (!tokenHash || tokenHash.length > 2048) {
-    return redirectTo(request, '/confirmation-expired')
+    return NextResponse.json({ expired: true, error: 'Missing confirmation token.' }, { status: 400 })
   }
 
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL
@@ -22,8 +24,7 @@ export async function GET(request: Request) {
   const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY
 
   if (!supabaseUrl || !publishableKey) {
-    console.error('Signup confirmation is not configured.')
-    return redirectTo(request, '/confirmation-expired')
+    return NextResponse.json({ expired: true, error: 'Signup confirmation is not configured.' }, { status: 500 })
   }
 
   if (email && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) && serviceRoleKey) {
@@ -41,7 +42,7 @@ export async function GET(request: Request) {
     } else if (pendingConfirmation) {
       const sentAt = Date.parse(pendingConfirmation.sent_at)
       if (Number.isFinite(sentAt) && Date.now() - sentAt >= CONFIRMATION_WINDOW_MS) {
-        return redirectTo(request, '/confirmation-expired')
+        return NextResponse.json({ expired: true, error: 'Confirmation link expired.' }, { status: 410 })
       }
     }
   }
@@ -51,11 +52,7 @@ export async function GET(request: Request) {
   })
 
   const typesToTry: EmailOtpType[] =
-    rawType === 'email'
-      ? ['email', 'signup']
-      : rawType === 'signup'
-        ? ['signup', 'email']
-        : ['signup', 'email']
+    rawType === 'email' ? ['email', 'signup'] : ['signup', 'email']
 
   let confirmed = false
   let lastError: unknown = null
@@ -74,8 +71,8 @@ export async function GET(request: Request) {
 
   if (!confirmed) {
     console.error('Signup confirmation verifyOtp failed:', lastError)
-    return redirectTo(request, '/confirmation-expired')
+    return NextResponse.json({ expired: true, error: 'Confirmation link expired or already used.' }, { status: 400 })
   }
 
-  return redirectTo(request, '/login?confirmed=1')
+  return NextResponse.json({ confirmed: true })
 }
