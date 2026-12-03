@@ -325,19 +325,6 @@ export default function AdminLoginPage() {
                   <span>{isLoading ? 'Verifying clearance...' : 'Verify & Continue'}</span>
                   <ArrowRight className="size-4" />
                 </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    setAwaiting2FA(false)
-                    setTwoFactorCode([])
-                    setErrorMessage('')
-                    setQrCodeUrl(null)
-                  }}
-                  className="mx-auto block w-[352px] max-w-full py-2 text-center text-xs font-medium text-[#756f69] hover:text-[#1e1c1a] transition"
-                >
-                  ← Back to sign in
-                </button>
               </form>
             </div>
           ) : (
