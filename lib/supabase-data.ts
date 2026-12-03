@@ -116,7 +116,14 @@ export async function loadBusinessWorkspace(userId: string): Promise<BusinessWor
     amount: row.amount,
     deposit_paid_kobo: row.deposit_paid_kobo,
     payment_status: row.payment_status,
+    paymentMethod: row.payment_method ?? undefined,
     paystackReference: row.paystack_reference ?? undefined,
+    balancePaidKobo: row.balance_paid_kobo ?? 0,
+    balancePaymentStatus: row.balance_payment_status ?? 'unpaid',
+    balancePaymentMethod: row.balance_payment_method ?? undefined,
+    balancePaystackReference: row.balance_paystack_reference ?? undefined,
+    balancePaymentUrl: row.balance_payment_url ?? undefined,
+    balancePaidAt: row.balance_paid_at ?? undefined,
     status: row.status,
   })) as Appointment[]
 
@@ -295,7 +302,14 @@ export async function saveAppointments(appointments: Appointment[], businessId: 
       amount: appointment.amount,
       deposit_paid_kobo: appointment.deposit_paid_kobo,
       payment_status: appointment.payment_status,
+      payment_method: appointment.paymentMethod ?? null,
       paystack_reference: appointment.paystackReference ?? null,
+      balance_paid_kobo: appointment.balancePaidKobo ?? 0,
+      balance_payment_status: appointment.balancePaymentStatus ?? 'unpaid',
+      balance_payment_method: appointment.balancePaymentMethod ?? null,
+      balance_paystack_reference: appointment.balancePaystackReference ?? null,
+      balance_payment_url: appointment.balancePaymentUrl ?? null,
+      balance_paid_at: appointment.balancePaidAt ?? null,
       status: appointment.status,
     }))
   )

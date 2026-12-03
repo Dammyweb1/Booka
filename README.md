@@ -43,11 +43,52 @@ NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=
 SUPABASE_SERVICE_ROLE_KEY=
 PAYSTACK_SECRET_KEY=
 NEXT_PUBLIC_SITE_URL=http://localhost:3000
+CRON_SECRET=
+ZOHO_SMTP_HOST=smtp.zoho.com
+ZOHO_SMTP_PORT=465
+ZOHO_SMTP_USER=
+ZOHO_SMTP_PASSWORD=
+ZOHO_SMTP_FROM=
 ```
 
-Keep secret values private. Never expose `SUPABASE_SERVICE_ROLE_KEY` or `PAYSTACK_SECRET_KEY` in browser code, commit them to GitHub, or assign them to a `NEXT_PUBLIC_` variable. The `.gitignore` file excludes `.env*` files.
+Keep secret values private. Never expose `SUPABASE_SERVICE_ROLE_KEY`, `PAYSTACK_SECRET_KEY`, `CRON_SECRET`, or `ZOHO_SMTP_PASSWORD` in browser code, commit them to GitHub, or assign them to a `NEXT_PUBLIC_` variable. The `.gitignore` file excludes `.env*` files.
 
 Browser Supabase sessions are stored in browser storage rather than request cookies to avoid oversized Vercel request headers. After upgrading from a cookie-based deployment, clear the site's existing cookies once and sign in again.
+
+### Automated balance-payment reminders
+
+The app sends a Paystack balance link by Zoho SMTP when a deposit-paid appointment with an outstanding balance is within 24 hours. The customer must have a valid email address and the studio must have a Paystack settlement subaccount. App SMTP settings are separate from Supabase Auth SMTP settings. Set the SMTP variables above in Vercel (use the SMTP host for your Zoho region and a Zoho app password). Set a strong `CRON_SECRET` in Vercel as well. Payment initialization remains restricted to Paystack sandbox keys (`sk_test_`).
+
+For an existing Supabase project that already has the balance-payment columns and RPCs, run [`supabase/balance-reminders.sql`](./supabase/balance-reminders.sql) in the SQL Editor. If the balance-payment schema has not been applied yet, apply those balance-payment changes first; do not rerun the full schema just for reminders.
+
+In Supabase Vault, save two secrets:
+
+- `booka_balance_reminder_url`: the full URL to `https://<your-domain>/api/cron/balance-reminders`
+- `booka_balance_reminder_cron_secret`: the same value configured as `CRON_SECRET` in Vercel
+
+Enable the `pg_cron` and `pg_net` database extensions, then schedule the protected endpoint in the Supabase SQL Editor:
+
+```sql
+select cron.schedule(
+  'booka-balance-payment-reminders',
+  '*/5 * * * *',
+  $$
+  select net.http_get(
+    url := (select decrypted_secret
+      from vault.decrypted_secrets
+      where name = 'booka_balance_reminder_url'),
+    headers := jsonb_build_object(
+      'Authorization',
+      'Bearer ' || (select decrypted_secret
+        from vault.decrypted_secrets
+        where name = 'booka_balance_reminder_cron_secret')
+    )
+  );
+  $$
+);
+```
+
+This Supabase schedule works with Vercel Hobby and checks every five minutes. It may send a reminder up to five minutes after the 24-hour point. Run the schedule statement once; keep the URL and secret only in Vault and deployment environment settings.
 
 ### Set up Supabase
 

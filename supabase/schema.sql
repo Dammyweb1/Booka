@@ -361,6 +361,17 @@ $$;
 alter table public.appointments
   add column if not exists paystack_reference text,
   add column if not exists deposit_paid_kobo integer not null default 0,
+  add column if not exists payment_method text,
+  add column if not exists balance_paid_kobo integer not null default 0
+    check (balance_paid_kobo >= 0),
+  add column if not exists balance_payment_status text not null default 'unpaid'
+    check (balance_payment_status in ('unpaid', 'pending', 'paid')),
+  add column if not exists balance_payment_method text,
+  add column if not exists balance_paystack_reference text,
+  add column if not exists balance_payment_url text,
+  add column if not exists balance_paid_at timestamptz,
+  add column if not exists balance_reminder_claimed_at timestamptz,
+  add column if not exists balance_reminder_sent_at timestamptz,
   add column if not exists selected_addons jsonb not null default '[]'::jsonb,
   add column if not exists payment_status text not null default 'unpaid'
     check (payment_status in ('unpaid', 'paid'));
@@ -368,6 +379,57 @@ alter table public.appointments
 create unique index if not exists appointments_paystack_reference_uidx
   on public.appointments (paystack_reference)
   where paystack_reference is not null;
+
+create unique index if not exists appointments_balance_paystack_reference_uidx
+  on public.appointments (balance_paystack_reference)
+  where balance_paystack_reference is not null;
+
+create or replace function public.prevent_owner_payment_record_changes()
+returns trigger
+language plpgsql
+set search_path = ''
+as $$
+begin
+  if current_user = 'authenticated' then
+    if tg_op = 'INSERT' then
+      if new.payment_status <> 'unpaid'
+        or coalesce(new.deposit_paid_kobo, 0) <> 0
+        or new.payment_method is not null
+        or new.paystack_reference is not null
+        or coalesce(new.balance_paid_kobo, 0) <> 0
+        or new.balance_payment_status <> 'unpaid'
+        or new.balance_payment_method is not null
+        or new.balance_paystack_reference is not null
+        or new.balance_payment_url is not null
+        or new.balance_paid_at is not null
+        or new.balance_reminder_claimed_at is not null
+        or new.balance_reminder_sent_at is not null then
+        raise exception 'Payment records must be updated through verified payment actions';
+      end if;
+    elsif new.payment_status is distinct from old.payment_status
+      or new.deposit_paid_kobo is distinct from old.deposit_paid_kobo
+      or new.payment_method is distinct from old.payment_method
+      or new.paystack_reference is distinct from old.paystack_reference
+      or new.balance_paid_kobo is distinct from old.balance_paid_kobo
+      or new.balance_payment_status is distinct from old.balance_payment_status
+      or new.balance_payment_method is distinct from old.balance_payment_method
+      or new.balance_paystack_reference is distinct from old.balance_paystack_reference
+      or new.balance_payment_url is distinct from old.balance_payment_url
+      or new.balance_paid_at is distinct from old.balance_paid_at
+      or new.balance_reminder_claimed_at is distinct from old.balance_reminder_claimed_at
+      or new.balance_reminder_sent_at is distinct from old.balance_reminder_sent_at then
+      raise exception 'Payment records must be updated through verified payment actions';
+    end if;
+  end if;
+
+  return new;
+end;
+$$;
+
+drop trigger if exists appointments_protect_payment_records on public.appointments;
+create trigger appointments_protect_payment_records
+  before insert or update on public.appointments
+  for each row execute function public.prevent_owner_payment_record_changes();
 
 drop function if exists public.create_paid_public_booking(
   text, text, text, text, text, text, date, text, text, integer
@@ -377,6 +439,9 @@ drop function if exists public.create_paid_public_booking(
 );
 drop function if exists public.create_paid_public_booking(
   text, text, text, text, text, date, text, text, integer, jsonb
+);
+drop function if exists public.create_paid_public_booking(
+  text, text, text, text, text, date, text, text, integer, numeric, jsonb
 );
 
 create or replace function public.create_paid_public_booking(
@@ -390,7 +455,8 @@ create or replace function public.create_paid_public_booking(
   p_paystack_reference text,
   p_deposit_paid_kobo integer,
   p_deposit_percent numeric,
-  p_bookable_items jsonb
+  p_bookable_items jsonb,
+  p_payment_method text
 )
 returns jsonb
 language plpgsql
@@ -424,6 +490,8 @@ begin
     or p_deposit_percent is null
     or p_deposit_percent < 1
     or p_deposit_percent > 100
+    or p_payment_method is null
+    or p_payment_method !~ '^[a-zA-Z0-9_-]{1,40}$'
     or trim(coalesce(p_appointment_time, '')) not in (
       '09:00 AM', '10:15 AM', '11:30 AM', '01:00 PM',
       '02:30 PM', '03:45 PM', '05:00 PM', '06:15 PM', '07:30 PM'
@@ -468,6 +536,11 @@ begin
       'appointment_time', appointment_row.appointment_time,
       'amount', appointment_row.amount,
       'deposit_paid_kobo', appointment_row.deposit_paid_kobo,
+      'payment_method', appointment_row.payment_method,
+      'payment_status', appointment_row.payment_status,
+      'balance_paid_kobo', appointment_row.balance_paid_kobo,
+      'balance_payment_status', appointment_row.balance_payment_status,
+      'balance_payment_method', appointment_row.balance_payment_method,
       'selected_addons', appointment_row.selected_addons
     );
   end if;
@@ -521,7 +594,7 @@ begin
   insert into public.appointments (
     id, business_id, client_name, client_email, client_phone, client_notes,
     service_id, service_name, appointment_time, appointment_date, amount, selected_addons, status,
-    paystack_reference, deposit_paid_kobo, payment_status
+    paystack_reference, deposit_paid_kobo, payment_status, payment_method
   ) values (
     'BK-' || upper(substr(replace(gen_random_uuid()::text, '-', ''), 1, 8)),
     business_row.business_id,
@@ -538,7 +611,8 @@ begin
     case when business_row.auto_confirm then 'Confirmed' else 'Pending' end,
     p_paystack_reference,
     p_deposit_paid_kobo,
-    'paid'
+    'paid',
+    p_payment_method
   )
   on conflict (paystack_reference) where paystack_reference is not null do nothing
   returning * into appointment_row;
@@ -558,6 +632,11 @@ begin
       'appointment_time', appointment_row.appointment_time,
       'amount', appointment_row.amount,
       'deposit_paid_kobo', appointment_row.deposit_paid_kobo,
+      'payment_method', appointment_row.payment_method,
+      'payment_status', appointment_row.payment_status,
+      'balance_paid_kobo', appointment_row.balance_paid_kobo,
+      'balance_payment_status', appointment_row.balance_payment_status,
+      'balance_payment_method', appointment_row.balance_payment_method,
       'selected_addons', appointment_row.selected_addons
     );
   end if;
@@ -598,7 +677,399 @@ begin
     'appointment_time', appointment_row.appointment_time,
     'amount', appointment_row.amount,
     'deposit_paid_kobo', appointment_row.deposit_paid_kobo,
+    'payment_method', appointment_row.payment_method,
+    'payment_status', appointment_row.payment_status,
+    'balance_paid_kobo', appointment_row.balance_paid_kobo,
+    'balance_payment_status', appointment_row.balance_payment_status,
+    'balance_payment_method', appointment_row.balance_payment_method,
     'selected_addons', appointment_row.selected_addons
+  );
+end;
+$$;
+
+create or replace function public.owner_prepare_booking_balance_payment(
+  p_booking_id text,
+  p_new_reference text
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  appointment_row public.appointments%rowtype;
+  business_row public.businesses%rowtype;
+  balance_due_kobo bigint;
+begin
+  if auth.uid() is null then
+    raise exception 'You must be signed in to request a balance payment' using errcode = '42501';
+  end if;
+  if trim(coalesce(p_booking_id, '')) = ''
+    or p_new_reference is null
+    or p_new_reference !~ '^booka_balance_[0-9a-f-]{36}$' then
+    raise exception 'Invalid balance payment request';
+  end if;
+
+  select a.* into appointment_row
+  from public.appointments a
+  join public.businesses b on b.business_id = a.business_id
+  where a.id = p_booking_id
+    and b.owner_id = auth.uid()
+  for update of a;
+  if not found then
+    raise exception 'Booking not found or you do not have access to it' using errcode = '42501';
+  end if;
+  if appointment_row.payment_status <> 'paid' then
+    raise exception 'The booking deposit must be paid before requesting the balance';
+  end if;
+  if appointment_row.balance_payment_status = 'paid' then
+    raise exception 'The booking balance has already been paid';
+  end if;
+
+  balance_due_kobo := appointment_row.amount::bigint * 100
+    - appointment_row.deposit_paid_kobo
+    - appointment_row.balance_paid_kobo;
+  if balance_due_kobo <= 0 then
+    raise exception 'There is no remaining balance to collect';
+  end if;
+  if balance_due_kobo > 2147483647 then
+    raise exception 'This balance exceeds the supported Paystack payment amount';
+  end if;
+
+  select b.* into business_row
+  from public.businesses b
+  where b.business_id = appointment_row.business_id;
+  if nullif(trim(coalesce(business_row.paystack_subaccount_code, '')), '') is null then
+    raise exception 'This studio must configure its Paystack settlement account before collecting online payments';
+  end if;
+  if business_row.platform_fee_percent is null
+    or business_row.platform_fee_percent < 0
+    or business_row.platform_fee_percent > 100
+    or business_row.fee_bearer not in ('account', 'subaccount') then
+    raise exception 'This studio has invalid Paystack fee settings';
+  end if;
+
+  if appointment_row.balance_payment_status = 'pending'
+    and appointment_row.balance_paystack_reference is not null then
+    return jsonb_build_object(
+      'reference', appointment_row.balance_paystack_reference,
+      'balance_due_kobo', balance_due_kobo,
+      'client_email', appointment_row.client_email,
+      'slug', business_row.slug,
+      'subaccount', business_row.paystack_subaccount_code,
+      'platform_fee_percent', business_row.platform_fee_percent,
+      'fee_bearer', business_row.fee_bearer,
+      'payment_url', appointment_row.balance_payment_url
+    );
+  end if;
+
+  update public.appointments
+  set balance_paystack_reference = p_new_reference,
+      balance_payment_status = 'pending',
+      balance_payment_url = null
+  where id = appointment_row.id
+  returning * into appointment_row;
+
+  return jsonb_build_object(
+    'reference', appointment_row.balance_paystack_reference,
+    'balance_due_kobo', balance_due_kobo,
+    'client_email', appointment_row.client_email,
+    'slug', business_row.slug,
+    'subaccount', business_row.paystack_subaccount_code,
+    'platform_fee_percent', business_row.platform_fee_percent,
+    'fee_bearer', business_row.fee_bearer,
+    'payment_url', appointment_row.balance_payment_url
+  );
+end;
+$$;
+
+create or replace function public.claim_due_booking_balance_reminders(p_limit integer default 50)
+returns table (
+  booking_id text,
+  client_email text,
+  client_name text,
+  business_name text,
+  slug text,
+  appointment_date date,
+  appointment_time text,
+  balance_due_kobo bigint,
+  reference text,
+  payment_url text,
+  subaccount text,
+  platform_fee_percent numeric,
+  fee_bearer text
+)
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if auth.role() is distinct from 'service_role' then
+    raise exception 'Not authorized' using errcode = '42501';
+  end if;
+
+  return query
+  with candidates as (
+    select a.id
+    from public.appointments a
+    join public.businesses b on b.business_id = a.business_id
+    cross join lateral (
+      select case
+        when a.appointment_time ~ '^(0[1-9]|1[0-2]):[0-5][0-9] (AM|PM)$'
+          then (
+            (a.appointment_date + to_timestamp(a.appointment_time, 'HH12:MI AM')::time)
+            at time zone 'Africa/Lagos'
+          )
+        else null
+      end as starts_at
+    ) appointment
+    where a.payment_status = 'paid'
+      and a.balance_payment_status in ('unpaid', 'pending')
+      and a.balance_reminder_sent_at is null
+      and (
+        a.balance_reminder_claimed_at is null
+        or a.balance_reminder_claimed_at < now() - interval '20 minutes'
+      )
+      and a.client_email ~ '^[^[:space:]@]+@[^[:space:]@]+\.[^[:space:]@]+$'
+      and a.appointment_time ~ '^(0[1-9]|1[0-2]):[0-5][0-9] (AM|PM)$'
+      and a.status not in ('Archived', 'Rejected')
+      and a.appointment_date between
+        (now() at time zone 'Africa/Lagos')::date
+        and (now() at time zone 'Africa/Lagos')::date + 1
+      and appointment.starts_at > now()
+      and appointment.starts_at <= now() + interval '24 hours'
+      and (a.amount::bigint * 100 - a.deposit_paid_kobo - a.balance_paid_kobo)
+        between 1 and 2147483647
+      and nullif(trim(coalesce(b.paystack_subaccount_code, '')), '') is not null
+      and b.platform_fee_percent between 0 and 100
+      and b.fee_bearer in ('account', 'subaccount')
+    order by appointment.starts_at
+    limit greatest(1, least(coalesce(p_limit, 50), 100))
+    for update of a skip locked
+  ),
+  claimed as (
+    update public.appointments a
+    set balance_payment_status = 'pending',
+        balance_paystack_reference = case
+          when a.balance_payment_status = 'pending'
+            and a.balance_paystack_reference is not null
+            then a.balance_paystack_reference
+          else 'booka_balance_' || gen_random_uuid()::text
+        end,
+        balance_payment_url = case
+          when a.balance_payment_status = 'pending'
+            and a.balance_paystack_reference is not null
+            then a.balance_payment_url
+          else null
+        end,
+        balance_reminder_claimed_at = now()
+    from candidates c
+    where a.id = c.id
+    returning a.*
+  )
+  select
+    claimed.id,
+    claimed.client_email,
+    claimed.client_name,
+    b.business_name,
+    b.slug,
+    claimed.appointment_date,
+    claimed.appointment_time,
+    claimed.amount::bigint * 100 - claimed.deposit_paid_kobo - claimed.balance_paid_kobo,
+    claimed.balance_paystack_reference,
+    claimed.balance_payment_url,
+    b.paystack_subaccount_code,
+    b.platform_fee_percent,
+    b.fee_bearer
+  from claimed
+  join public.businesses b on b.business_id = claimed.business_id;
+end;
+$$;
+
+create or replace function public.complete_booking_balance_reminder(
+  p_booking_id text,
+  p_reference text
+)
+returns boolean
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  updated_count integer;
+begin
+  if auth.role() is distinct from 'service_role' then
+    raise exception 'Not authorized' using errcode = '42501';
+  end if;
+
+  update public.appointments
+  set balance_reminder_sent_at = now(),
+      balance_reminder_claimed_at = null
+  where id = p_booking_id
+    and balance_paystack_reference = p_reference
+    and balance_payment_status = 'pending'
+    and balance_reminder_claimed_at is not null
+    and balance_reminder_sent_at is null;
+
+  get diagnostics updated_count = row_count;
+  return updated_count = 1;
+end;
+$$;
+
+create or replace function public.release_booking_balance_reminder_claim(
+  p_booking_id text,
+  p_reference text
+)
+returns boolean
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  updated_count integer;
+begin
+  if auth.role() is distinct from 'service_role' then
+    raise exception 'Not authorized' using errcode = '42501';
+  end if;
+
+  update public.appointments
+  set balance_reminder_claimed_at = null,
+      balance_payment_status = case
+        when balance_payment_url is null then 'unpaid'
+        else 'pending'
+      end,
+      balance_paystack_reference = case
+        when balance_payment_url is null then null
+        else balance_paystack_reference
+      end
+  where id = p_booking_id
+    and balance_paystack_reference = p_reference
+    and balance_payment_status = 'pending'
+    and balance_reminder_sent_at is null;
+
+  get diagnostics updated_count = row_count;
+  return updated_count = 1;
+end;
+$$;
+
+create or replace function public.record_paid_booking_balance_payment(
+  p_reference text,
+  p_amount_kobo integer,
+  p_payment_method text
+)
+returns boolean
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  appointment_row public.appointments%rowtype;
+  balance_due_kobo bigint;
+begin
+  if p_reference is null
+    or p_amount_kobo is null
+    or p_amount_kobo <= 0
+    or p_payment_method is null
+    or p_payment_method !~ '^[a-zA-Z0-9_-]{1,40}$' then
+    raise exception 'Invalid verified balance payment';
+  end if;
+
+  select * into appointment_row
+  from public.appointments a
+  where a.balance_paystack_reference = p_reference
+  for update;
+  if not found then
+    return false;
+  end if;
+
+  if appointment_row.balance_payment_status = 'paid' then
+    return appointment_row.balance_paid_kobo = p_amount_kobo;
+  end if;
+
+  balance_due_kobo := appointment_row.amount::bigint * 100
+    - appointment_row.deposit_paid_kobo
+    - appointment_row.balance_paid_kobo;
+  if appointment_row.payment_status <> 'paid'
+    or appointment_row.balance_payment_status <> 'pending'
+    or balance_due_kobo <> p_amount_kobo then
+    raise exception 'Verified balance payment did not match the outstanding booking balance';
+  end if;
+
+  update public.appointments
+  set balance_paid_kobo = p_amount_kobo,
+      balance_payment_status = 'paid',
+      balance_payment_method = lower(p_payment_method),
+      balance_paid_at = now()
+  where id = appointment_row.id;
+
+  return true;
+end;
+$$;
+
+create or replace function public.owner_record_booking_balance_payment(
+  p_booking_id text,
+  p_payment_method text
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  appointment_row public.appointments%rowtype;
+  balance_due_kobo bigint;
+begin
+  if auth.uid() is null then
+    raise exception 'You must be signed in to record a balance payment' using errcode = '42501';
+  end if;
+  if p_payment_method is null
+    or p_payment_method not in ('cash', 'bank_transfer', 'card_terminal') then
+    raise exception 'Choose cash, bank transfer, or card terminal';
+  end if;
+
+  select a.* into appointment_row
+  from public.appointments a
+  join public.businesses b on b.business_id = a.business_id
+  where a.id = p_booking_id
+    and b.owner_id = auth.uid()
+  for update of a;
+  if not found then
+    raise exception 'Booking not found or you do not have access to it' using errcode = '42501';
+  end if;
+  if appointment_row.payment_status <> 'paid' then
+    raise exception 'The booking deposit must be paid before recording the balance';
+  end if;
+  if appointment_row.balance_payment_status = 'pending' then
+    raise exception 'An online balance payment is already in progress. Use its payment link before recording an offline payment';
+  end if;
+  if appointment_row.balance_payment_status = 'paid' then
+    raise exception 'The booking balance has already been paid';
+  end if;
+
+  balance_due_kobo := appointment_row.amount::bigint * 100
+    - appointment_row.deposit_paid_kobo
+    - appointment_row.balance_paid_kobo;
+  if balance_due_kobo <= 0 then
+    raise exception 'There is no remaining balance to record';
+  end if;
+  if balance_due_kobo > 2147483647 then
+    raise exception 'This balance exceeds the supported payment record amount';
+  end if;
+
+  update public.appointments
+  set balance_paid_kobo = balance_due_kobo::integer,
+      balance_payment_status = 'paid',
+      balance_payment_method = p_payment_method,
+      balance_paid_at = now()
+  where id = appointment_row.id
+  returning * into appointment_row;
+
+  return jsonb_build_object(
+    'booking_id', appointment_row.id,
+    'balance_paid_kobo', appointment_row.balance_paid_kobo,
+    'balance_payment_status', appointment_row.balance_payment_status,
+    'balance_payment_method', appointment_row.balance_payment_method,
+    'balance_paid_at', appointment_row.balance_paid_at
   );
 end;
 $$;
@@ -661,6 +1132,11 @@ select
   coalesce(u.raw_user_meta_data->>'address', ''),
   u.raw_user_meta_data->>'logo_url'
 from auth.users u
+where not exists (
+  select 1
+  from public.platform_admins pa
+  where pa.id = u.id
+)
 on conflict (owner_id) do nothing;
 
 insert into public.services (
@@ -893,11 +1369,69 @@ grant execute on function public.create_public_booking(text, text, text, text, t
 revoke all on function public.create_public_booking(text, text, text, text, text, text, date, text)
   from public, anon, authenticated;
 revoke all on function public.create_paid_public_booking(
-  text, text, text, text, text, date, text, text, integer, numeric, jsonb
+  text, text, text, text, text, date, text, text, integer, numeric, jsonb, text
 ) from public, anon, authenticated;
 grant execute on function public.create_paid_public_booking(
-  text, text, text, text, text, date, text, text, integer, numeric, jsonb
+  text, text, text, text, text, date, text, text, integer, numeric, jsonb, text
 ) to service_role;
+revoke all on function public.owner_prepare_booking_balance_payment(text, text)
+  from public, anon;
+grant execute on function public.owner_prepare_booking_balance_payment(text, text)
+  to authenticated;
+revoke all on function public.claim_due_booking_balance_reminders(integer)
+  from public, anon, authenticated;
+grant execute on function public.claim_due_booking_balance_reminders(integer)
+  to service_role;
+revoke all on function public.complete_booking_balance_reminder(text, text)
+  from public, anon, authenticated;
+grant execute on function public.complete_booking_balance_reminder(text, text)
+  to service_role;
+revoke all on function public.release_booking_balance_reminder_claim(text, text)
+  from public, anon, authenticated;
+grant execute on function public.release_booking_balance_reminder_claim(text, text)
+  to service_role;
+revoke all on function public.owner_record_booking_balance_payment(text, text)
+  from public, anon;
+grant execute on function public.owner_record_booking_balance_payment(text, text)
+  to authenticated;
+revoke all on function public.record_paid_booking_balance_payment(text, integer, text)
+  from public, anon, authenticated;
+grant execute on function public.record_paid_booking_balance_payment(text, integer, text)
+  to service_role;
+
+create or replace function public.notify_owner_booking_balance_payment()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if new.balance_payment_status = 'paid'
+    and old.balance_payment_status is distinct from 'paid' then
+    insert into public.notifications (id, business_id, title, message, type)
+    values (
+      'notif-' || replace(gen_random_uuid()::text, '-', ''),
+      new.business_id,
+      'Booking Balance Paid',
+      trim(new.client_name) || ' paid a booking balance of ₦' ||
+        to_char(coalesce(new.balance_paid_kobo, 0)::numeric / 100, 'FM999,999,999,990.00') ||
+        case
+          when nullif(new.balance_payment_method, '') is not null
+            then ' via ' || initcap(replace(new.balance_payment_method, '_', ' '))
+          else ''
+        end || '.',
+      'payment'
+    );
+  end if;
+
+  return new;
+end;
+$$;
+
+drop trigger if exists appointments_owner_balance_payment_notification on public.appointments;
+create trigger appointments_owner_balance_payment_notification
+  after update of balance_payment_status on public.appointments
+  for each row execute function public.notify_owner_booking_balance_payment();
 
 do $$
 begin
@@ -1794,6 +2328,8 @@ begin
 end;
 $$;
 
+drop function if exists public.admin_search_bookings(text, text, text, integer, integer);
+
 create or replace function public.admin_search_bookings(
   p_search text default null,
   p_payment_status text default 'all',
@@ -1804,7 +2340,7 @@ create or replace function public.admin_search_bookings(
 returns table (
   booking_id text, paystack_reference text, business_id text, business_name text,
   client_name text, client_email text, client_phone text, amount integer,
-  deposit_paid_kobo integer, payment_status text, payment_outcome text,
+  deposit_paid_kobo integer, payment_status text, payment_method text, payment_outcome text,
   payment_outcome_note text, booking_status text, appointment_date date,
   created_at timestamptz, total_count bigint
 )
@@ -1822,7 +2358,7 @@ begin
   return query
   select a.id, a.paystack_reference, b.business_id, b.business_name, a.client_name,
     a.client_email, a.client_phone, a.amount, a.deposit_paid_kobo, a.payment_status,
-    a.payment_outcome, a.payment_outcome_note, a.status, a.appointment_date, a.created_at,
+    a.payment_method, a.payment_outcome, a.payment_outcome_note, a.status, a.appointment_date, a.created_at,
     count(*) over()::bigint
   from public.appointments a join public.businesses b on b.business_id = a.business_id
   where (p_payment_status = 'all' or a.payment_status = p_payment_status)

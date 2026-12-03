@@ -132,7 +132,7 @@ export async function POST(request: Request) {
 
   const { data: business, error: businessError } = await supabase
     .from('businesses')
-    .select('business_id, currency, lifecycle_status')
+    .select('business_id, currency, lifecycle_status, paystack_subaccount_code, platform_fee_percent, fee_bearer')
     .eq('slug', slug)
     .maybeSingle()
   if (businessError) {
@@ -144,8 +144,23 @@ export async function POST(request: Request) {
   if (business.lifecycle_status !== 'active') {
     return Response.json({ error: 'This studio is currently suspended and cannot accept bookings.' }, { status: 409 })
   }
+  if (!business.paystack_subaccount_code?.trim()) {
+    return Response.json(
+      { error: 'This studio has not completed its Paystack settlement setup. Please contact the studio before booking.' },
+      { status: 409 }
+    )
+  }
   if (!business.currency.startsWith('NGN')) {
     return Response.json({ error: 'Paystack checkout currently supports NGN bookings only.' }, { status: 400 })
+  }
+  const platformFeePercent = Number(business.platform_fee_percent)
+  if (
+    !Number.isFinite(platformFeePercent) ||
+    platformFeePercent < 0 ||
+    platformFeePercent > 100 ||
+    !['account', 'subaccount'].includes(business.fee_bearer)
+  ) {
+    return Response.json({ error: 'This studio has invalid Paystack fee settings.' }, { status: 503 })
   }
 
   const categoryIds = [...new Set(items.map((item) => item.serviceId))]
@@ -235,6 +250,11 @@ export async function POST(request: Request) {
         amount: depositPaidKobo,
         currency: 'NGN',
         reference,
+        subaccount: business.paystack_subaccount_code,
+        ...(platformFeePercent > 0
+          ? { transaction_charge: Math.round(depositPaidKobo * platformFeePercent / 100) }
+          : {}),
+        bearer: business.fee_bearer,
         callback_url: `${siteUrl}/${encodeURIComponent(slug)}`,
         metadata: {
           booka_booking: {

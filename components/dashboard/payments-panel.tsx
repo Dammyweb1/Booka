@@ -41,6 +41,20 @@ function formatRecordedDate(value?: string) {
   }).format(date)
 }
 
+function formatPaymentMethod(value?: string) {
+  if (!value) return '—'
+  const labels: Record<string, string> = {
+    bank_transfer: 'Bank transfer',
+    cash: 'Cash',
+    card_terminal: 'Card terminal',
+    mobile_money: 'Mobile money',
+    payattitude: 'PayAttitude',
+    unknown: 'Unknown',
+    ussd: 'USSD',
+  }
+  return labels[value] ?? value.replace(/[_-]+/g, ' ').replace(/\b\w/g, (letter) => letter.toUpperCase())
+}
+
 function escapeCsvCell(value: string) {
   const safeValue = /^[\s]*[=+\-@]/.test(value) ? `'${value}` : value
   return `"${safeValue.replace(/"/g, '""')}"`
@@ -60,7 +74,11 @@ export function PaymentsPanel({
   const paidAppointments = appointments.filter((appointment) => appointment.payment_status === 'paid')
   const awaitingPaymentCount = appointments.filter((appointment) => appointment.payment_status !== 'paid').length
   const totalCollected = paidAppointments.reduce((total, appointment) => total + appointment.deposit_paid_kobo, 0)
-  const averageDeposit = paidAppointments.length ? totalCollected / paidAppointments.length : 0
+  const balanceDueKobo = (appointment: Appointment) => Math.max(
+    0,
+    appointment.amount * 100 - appointment.deposit_paid_kobo - (appointment.balancePaidKobo ?? 0)
+  )
+  const balanceOutstanding = paidAppointments.reduce((total, appointment) => total + balanceDueKobo(appointment), 0)
 
   const visibleAppointments = useMemo(() => {
     const query = search.trim().toLowerCase()
@@ -82,6 +100,7 @@ export function PaymentsPanel({
           appointment.clientPhone ?? '',
           appointment.serviceName,
           appointment.paystackReference ?? '',
+          appointment.balancePaystackReference ?? '',
           appointment.id,
         ].some((value) => value.toLowerCase().includes(query))
         const recordedAt = appointment.createdAt ? new Date(appointment.createdAt) : null
@@ -101,7 +120,7 @@ export function PaymentsPanel({
 
   const handleExport = () => {
     const rows = [
-      ['Client', 'Email', 'Phone', 'Service', 'Add-ons', 'Appointment date', 'Recorded at', 'Payment status', 'Deposit received (NGN)', 'Paystack reference'],
+      ['Client', 'Email', 'Phone', 'Service', 'Add-ons', 'Appointment date', 'Recorded at', 'Deposit status', 'Deposit method', 'Deposit received (NGN)', 'Deposit reference', 'Balance status', 'Balance method', 'Balance paid (NGN)', 'Balance due (NGN)', 'Balance reference'],
       ...visibleAppointments.map((appointment) => [
         appointment.clientName,
         appointment.clientEmail ?? '',
@@ -111,8 +130,14 @@ export function PaymentsPanel({
         appointment.date,
         appointment.createdAt ?? '',
         appointment.payment_status === 'paid' ? 'Paid deposit' : 'Awaiting payment',
+        formatPaymentMethod(appointment.paymentMethod),
         (appointment.deposit_paid_kobo / 100).toFixed(2),
         appointment.paystackReference ?? '',
+        appointment.balancePaymentStatus ?? 'unpaid',
+        formatPaymentMethod(appointment.balancePaymentMethod),
+        ((appointment.balancePaidKobo ?? 0) / 100).toFixed(2),
+        (balanceDueKobo(appointment) / 100).toFixed(2),
+        appointment.balancePaystackReference ?? '',
       ]),
     ]
     const csv = rows.map((row) => row.map(escapeCsvCell).join(',')).join('\r\n')
@@ -123,6 +148,44 @@ export function PaymentsPanel({
     link.click()
     link.remove()
     window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+  }
+
+  const renderBalanceStatus = (appointment: Appointment) => {
+    const due = balanceDueKobo(appointment)
+    const isPaid = appointment.balancePaymentStatus === 'paid' || due === 0
+
+    if (appointment.payment_status !== 'paid') {
+      return <p className="text-[11px] text-[#8c847c]">Deposit required first</p>
+    }
+
+    if (isPaid) {
+      return (
+        <div className="space-y-1">
+          <p className="font-semibold text-[#528361]">
+            {appointment.balancePaymentStatus === 'paid' ? 'Balance paid' : 'No balance due'}
+          </p>
+          {appointment.balancePaymentStatus === 'paid' && (
+            <p className="text-[11px] text-[#756f69]">
+              {formatNairaFromKobo(appointment.balancePaidKobo ?? 0)} · {formatPaymentMethod(appointment.balancePaymentMethod)}
+              {appointment.balancePaidAt ? ` · ${formatRecordedDate(appointment.balancePaidAt)}` : ''}
+            </p>
+          )}
+        </div>
+      )
+    }
+
+    return (
+      <p className={cn(
+        'text-[11px]',
+        appointment.balancePaymentStatus === 'pending'
+          ? 'font-semibold text-[#a47328]'
+          : 'text-[#8c847c]'
+      )}>
+        {appointment.balancePaymentStatus === 'pending'
+          ? 'Awaiting customer payment'
+          : 'Due at appointment'}
+      </p>
+    )
   }
 
   const paymentFilters: PaymentFilter[] = ['All bookings', 'Paid deposits', 'Awaiting payment']
@@ -138,7 +201,7 @@ export function PaymentsPanel({
             <p className="eyebrow text-[#efb49f]">Revenue / Transactions</p>
             <h1 className="mt-2 text-3xl font-medium tracking-[-.06em] sm:text-4xl">Payments</h1>
             <p className="mt-2 max-w-xl text-sm leading-6 text-white/55">
-              Track booking deposits, find a client or reference, and export your payment records.
+              Track deposits and outstanding balances, and request secure payments for remaining balances.
             </p>
           </div>
           <button
@@ -177,12 +240,12 @@ export function PaymentsPanel({
           </div>
           <div className="rounded-2xl border border-white/10 bg-white/[.06] p-4 backdrop-blur-sm">
             <div className="flex items-center gap-2 text-xs text-white/55">
-              <CreditCard size={15} className="text-[#efb49f]" /> Average deposit
+              <CreditCard size={15} className="text-[#efb49f]" /> Balance outstanding
             </div>
             <p className="mt-3 text-2xl font-medium tracking-[-.05em] sm:text-3xl">
-              {formatNairaFromKobo(averageDeposit)}
+              {formatNairaFromKobo(balanceOutstanding)}
             </p>
-            <p className="mt-1 text-[11px] text-white/40">Across verified payments</p>
+            <p className="mt-1 text-[11px] text-white/40">Across bookings with a paid deposit</p>
           </div>
         </div>
       </section>
@@ -247,12 +310,15 @@ export function PaymentsPanel({
         {visibleAppointments.length > 0 ? (
           <>
             <div className="hidden overflow-x-auto md:block">
-              <table className="w-full min-w-[850px] text-left">
+              <table className="w-full min-w-[1260px] text-left">
                 <thead className="bg-[#faf7f2] text-[10px] font-semibold uppercase tracking-[.14em] text-[#998f85]">
                   <tr>
                     <th className="px-6 py-3.5">Client</th>
                     <th className="px-6 py-3.5">Service / appointment</th>
                     <th className="px-6 py-3.5">Deposit received</th>
+                    <th className="px-6 py-3.5">Deposit method</th>
+                    <th className="px-6 py-3.5">Balance</th>
+                    <th className="px-6 py-3.5">Balance status</th>
                     <th className="px-6 py-3.5">Reference</th>
                     <th className="px-6 py-3.5">Recorded</th>
                     <th className="px-6 py-3.5">Payment</th>
@@ -284,10 +350,41 @@ export function PaymentsPanel({
                             {isPaid ? formatNairaFromKobo(appointment.deposit_paid_kobo) : '—'}
                           </p>
                         </td>
+                        <td className="px-6 py-4 text-sm text-[#756f69]">
+                          {isPaid ? formatPaymentMethod(appointment.paymentMethod) : '—'}
+                        </td>
                         <td className="px-6 py-4">
-                          <span className="font-mono text-xs text-[#756f69]">
-                            {appointment.paystackReference || '—'}
-                          </span>
+                          {isPaid ? (
+                            <div>
+                              <p className="text-sm font-semibold text-[#292521]">
+                                {formatNairaFromKobo(
+                                  appointment.balancePaymentStatus === 'paid'
+                                    ? appointment.balancePaidKobo ?? 0
+                                    : balanceDueKobo(appointment)
+                                )}
+                              </p>
+                              <p className="mt-1 text-[10px] text-[#8c847c]">
+                                {appointment.balancePaymentStatus === 'paid' || balanceDueKobo(appointment) === 0
+                                  ? 'Settled'
+                                  : appointment.balancePaymentStatus === 'pending'
+                                    ? 'Awaiting payment'
+                                    : 'Due at appointment'}
+                              </p>
+                            </div>
+                          ) : '—'}
+                        </td>
+                        <td className="px-6 py-4">{renderBalanceStatus(appointment)}</td>
+                        <td className="px-6 py-4">
+                          <div className="max-w-[200px] space-y-1">
+                            <p className="truncate font-mono text-xs text-[#756f69]">
+                              {appointment.paystackReference || '—'}
+                            </p>
+                            {appointment.balancePaystackReference && (
+                              <p className="truncate font-mono text-[10px] text-[#8c847c]">
+                                Balance: {appointment.balancePaystackReference}
+                              </p>
+                            )}
+                          </div>
                         </td>
                         <td className="px-6 py-4 text-xs text-[#756f69]">{formatRecordedDate(appointment.createdAt)}</td>
                         <td className="px-6 py-4">
@@ -304,9 +401,9 @@ export function PaymentsPanel({
                             <button
                               type="button"
                               onClick={() => onReportIssue(appointment)}
-                              className="inline-flex items-center gap-1 rounded-full border border-[#e5ddd4] bg-white px-2 py-0.5 text-[9px] font-semibold text-[#756f69] transition hover:border-[#d46b4f] hover:text-[#d46b4f]"
+                              className="inline-flex items-center gap-1.5 rounded-full bg-[#d46b4f] px-2.5 py-1 text-[10px] font-semibold text-white transition hover:bg-[#c0593c]"
                             >
-                              <LifeBuoy size={10} /> Report issue
+                              <LifeBuoy size={12} /> Report issue
                             </button>
                           </td>
                         )}
@@ -341,18 +438,48 @@ export function PaymentsPanel({
                     <div className="mt-4 flex items-end justify-between gap-3">
                       <div className="text-xs text-[#8c847c]">
                         <p>{appointment.date} · {appointment.time}</p>
-                        <p className="mt-1 max-w-[220px] truncate font-mono">{appointment.paystackReference || 'No payment reference'}</p>
+                        <p className="mt-1">Deposit method: {isPaid ? formatPaymentMethod(appointment.paymentMethod) : '—'}</p>
+                        <p className="mt-1 max-w-[220px] truncate font-mono">{appointment.paystackReference || 'No deposit reference'}</p>
+                        {appointment.balancePaystackReference && (
+                          <p className="mt-1 max-w-[220px] truncate font-mono">
+                            Balance ref: {appointment.balancePaystackReference}
+                          </p>
+                        )}
                       </div>
                       <p className="shrink-0 text-sm font-semibold text-[#292521]">
                         {isPaid ? formatNairaFromKobo(appointment.deposit_paid_kobo) : '—'}
                       </p>
                     </div>
+                    <div className="mt-4 rounded-xl bg-[#faf7f2] p-3">
+                      <div className="flex items-center justify-between gap-3 text-xs">
+                        <span className="text-[#756f69]">Balance</span>
+                        <span className="font-semibold text-[#292521]">
+                          {isPaid
+                            ? formatNairaFromKobo(
+                              appointment.balancePaymentStatus === 'paid'
+                                ? appointment.balancePaidKobo ?? 0
+                                : balanceDueKobo(appointment)
+                            )
+                            : '—'}
+                        </span>
+                      </div>
+                      {isPaid && (
+                        <p className="mt-1 text-[10px] text-[#8c847c]">
+                          {appointment.balancePaymentStatus === 'paid' || balanceDueKobo(appointment) === 0
+                            ? 'Settled'
+                            : appointment.balancePaymentStatus === 'pending'
+                              ? 'Awaiting payment'
+                              : 'Due at appointment'}
+                        </p>
+                      )}
+                    </div>
+                    <div className="mt-3">{renderBalanceStatus(appointment)}</div>
                     {onReportIssue && (
                       <div className="mt-3 flex justify-end border-t border-[#f0ebe4] pt-3">
                         <button
                           type="button"
                           onClick={() => onReportIssue(appointment)}
-                          className="inline-flex items-center gap-1.5 rounded-full border border-[#e5ddd4] bg-white px-3 py-1.5 text-[11px] font-semibold text-[#756f69] transition hover:border-[#d46b4f] hover:text-[#d46b4f]"
+                          className="inline-flex items-center gap-1.5 rounded-full bg-[#d46b4f] px-2.5 py-1 text-[10px] font-semibold text-white transition hover:bg-[#c0593c]"
                         >
                           <LifeBuoy size={12} /> Report issue
                         </button>

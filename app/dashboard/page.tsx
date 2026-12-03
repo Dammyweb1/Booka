@@ -61,7 +61,7 @@ import {
   setServiceActive,
 } from '@/lib/supabase-data'
 import { Appointment, Client, NotificationItem, BusinessSettings, Service } from '@/types'
-import { playBeepSound } from '@/lib/sound'
+import { playBeepSound, unlockBeepSound } from '@/lib/sound'
 import { cn } from '@/lib/utils'
 
 const DEFAULT_TIMEZONE = 'West Africa Time (GMT+1)'
@@ -100,6 +100,7 @@ export default function DashboardPage() {
   const [pageError, setPageError] = useState('')
 
   const [appointments, setAppointments] = useState<Appointment[]>([])
+  const appointmentsRef = useRef<Appointment[]>([])
   const [services, setServices] = useState<Service[]>([])
   const [clients, setClients] = useState<Client[]>([])
   const [businessSettings, setBusinessSettings] = useState<BusinessSettings>(INITIAL_SETTINGS)
@@ -108,6 +109,20 @@ export default function DashboardPage() {
   const [welcomeMessage, setWelcomeMessage] = useState('')
   const [welcomeError, setWelcomeError] = useState('')
   const [isDismissingWelcome, setIsDismissingWelcome] = useState(false)
+
+  useEffect(() => {
+    appointmentsRef.current = appointments
+  }, [appointments])
+
+  useEffect(() => {
+    const unlockAudio = () => unlockBeepSound()
+    document.addEventListener('pointerdown', unlockAudio, { once: true })
+    document.addEventListener('keydown', unlockAudio, { once: true })
+    return () => {
+      document.removeEventListener('pointerdown', unlockAudio)
+      document.removeEventListener('keydown', unlockAudio)
+    }
+  }, [])
 
   useEffect(() => {
     let active = true
@@ -193,7 +208,20 @@ export default function DashboardPage() {
     }
     const channel = supabase.channel(`business-${businessId}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'businesses', filter: `owner_id=eq.${authUserId}` }, () => { void refresh() })
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'appointments', filter: `business_id=eq.${businessId}` }, () => { triggerBellBeep(); void refresh() })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'appointments', filter: `business_id=eq.${businessId}` }, (payload) => {
+        if (payload.eventType === 'INSERT') {
+          triggerBellBeep()
+        } else if (payload.eventType === 'UPDATE') {
+          const previous = appointmentsRef.current.find((appointment) => appointment.id === payload.new.id)
+          if (
+            (payload.new.payment_status === 'paid' && previous?.payment_status !== 'paid') ||
+            (payload.new.balance_payment_status === 'paid' && previous?.balancePaymentStatus !== 'paid')
+          ) {
+            triggerBellBeep()
+          }
+        }
+        void refresh()
+      })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'services', filter: `business_id=eq.${businessId}` }, () => { void refresh() })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'service_addons', filter: `business_id=eq.${businessId}` }, () => { void refresh() })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'clients', filter: `business_id=eq.${businessId}` }, () => { void refresh() })

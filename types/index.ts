@@ -36,7 +36,14 @@ export interface Appointment {
   amount: number
   deposit_paid_kobo: number
   payment_status: 'unpaid' | 'paid'
+  paymentMethod?: string
   paystackReference?: string
+  balancePaidKobo?: number
+  balancePaymentStatus?: 'unpaid' | 'pending' | 'paid'
+  balancePaymentMethod?: string
+  balancePaystackReference?: string
+  balancePaymentUrl?: string
+  balancePaidAt?: string
   status: 'Paid' | 'Confirmed' | 'Pending' | 'Archived' | 'Rejected'
 }
 

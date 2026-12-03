@@ -100,6 +100,23 @@ export async function POST(request: Request) {
         .update({ payment_status: 'paid' })
         .eq('paystack_reference', reference)
       if (error) throw error
+
+      if (
+        reference.startsWith('booka_balance_') &&
+        Number.isSafeInteger(data.amount) &&
+        data.currency === 'NGN'
+      ) {
+        const paymentMethod = typeof data.channel === 'string' &&
+          /^[a-zA-Z0-9_-]{1,40}$/.test(data.channel)
+          ? data.channel.toLowerCase()
+          : 'unknown'
+        const { error: balanceError } = await supabase.rpc('record_paid_booking_balance_payment', {
+          p_reference: reference,
+          p_amount_kobo: data.amount,
+          p_payment_method: paymentMethod,
+        })
+        if (balanceError) throw balanceError
+      }
     }
   }
 

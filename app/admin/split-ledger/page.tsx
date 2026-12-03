@@ -19,6 +19,7 @@ interface BookingRecord {
   amount: number
   deposit_paid_kobo: number
   payment_status: 'paid' | 'unpaid'
+  payment_method: string | null
   payment_outcome: 'normal' | 'refund_pending' | 'refunded' | 'disputed' | 'chargeback'
   payment_outcome_note: string | null
   booking_status: string
@@ -34,6 +35,18 @@ const formatNaira = (amount: number) => new Intl.NumberFormat('en-NG', {
   currency: 'NGN',
   maximumFractionDigits: 0,
 }).format(amount)
+
+function formatPaymentMethod(value: string | null) {
+  if (!value) return '—'
+  const labels: Record<string, string> = {
+    bank_transfer: 'Bank transfer',
+    mobile_money: 'Mobile money',
+    payattitude: 'PayAttitude',
+    unknown: 'Unknown',
+    ussd: 'USSD',
+  }
+  return labels[value] ?? value.replace(/[_-]+/g, ' ').replace(/\b\w/g, (letter) => letter.toUpperCase())
+}
 
 export default function AdminSplitLedgerPage() {
   const [bookings, setBookings] = useState<BookingRecord[]>([])
@@ -124,7 +137,7 @@ export default function AdminSplitLedgerPage() {
       const exportRows = allBookings.filter((booking) => (
         !cutoff || new Date(booking.created_at).getTime() >= cutoff
       ))
-    const columns = ['Reference', 'Studio', 'Client', 'Booking date', 'Booking value (NGN)', 'Deposit paid (NGN)', 'Payment status']
+    const columns = ['Reference', 'Studio', 'Client', 'Booking date', 'Booking value (NGN)', 'Deposit paid (NGN)', 'Payment status', 'Payment method']
     const rows = exportRows.map((booking) => [
       booking.paystack_reference || booking.booking_id,
       booking.business_name,
@@ -133,6 +146,7 @@ export default function AdminSplitLedgerPage() {
       booking.amount,
       booking.payment_status === 'paid' ? Number(booking.deposit_paid_kobo) / 100 : 0,
       booking.payment_status,
+      booking.payment_method ? formatPaymentMethod(booking.payment_method) : '',
     ])
     const csv = [columns, ...rows]
       .map((row) => row.map((value) => `"${String(value ?? '').replace(/"/g, '""')}"`).join(','))
@@ -295,13 +309,14 @@ export default function AdminSplitLedgerPage() {
         ) : (
           <>
             <div className="hidden overflow-x-auto md:block">
-              <table className="w-full min-w-[760px] text-left text-xs">
+              <table className="w-full min-w-[840px] text-left text-xs">
                 <thead>
                   <tr className="border-b border-[#f0ece4] text-[#8c847c]">
                     <th className="py-3.5 font-medium">Reference</th>
                     <th className="py-3.5 font-medium">Studio / Client</th>
                     <th className="py-3.5 font-medium">Booking value</th>
                     <th className="py-3.5 font-medium">Deposit paid</th>
+                    <th className="py-3.5 font-medium">Method</th>
                     <th className="py-3.5 font-medium">Booking date</th>
                     <th className="py-3.5 text-right font-medium">Payment status</th>
                     <th className="py-3.5 text-right font-medium">Admin outcome</th>
@@ -320,6 +335,9 @@ export default function AdminSplitLedgerPage() {
                         {booking.payment_status === 'paid'
                           ? formatNaira(Number(booking.deposit_paid_kobo) / 100)
                           : '—'}
+                      </td>
+                      <td className="py-4 text-[#756f69]">
+                        {booking.payment_status === 'paid' ? formatPaymentMethod(booking.payment_method) : '—'}
                       </td>
                       <td className="py-4 text-[#756f69]">{booking.appointment_date}</td>
                       <td className="py-4 text-right">
@@ -370,6 +388,9 @@ export default function AdminSplitLedgerPage() {
                         : 'No deposit'}
                     </span>
                   </div>
+                  <p className="text-[11px] text-[#756f69]">
+                    Payment method: {booking.payment_status === 'paid' ? formatPaymentMethod(booking.payment_method) : '—'}
+                  </p>
                   <p className="text-[11px] text-[#8c847c]">Appointment: {booking.appointment_date}</p>
                   <select
                     aria-label={`Payment outcome for ${booking.booking_id}`}

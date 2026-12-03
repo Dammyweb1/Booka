@@ -97,6 +97,10 @@ export async function POST(request: Request) {
   ) {
     return Response.json({ error: 'Payment was not completed successfully.' }, { status: 402 })
   }
+  const paymentMethod = typeof transaction.channel === 'string' &&
+    /^[a-zA-Z0-9_-]{1,40}$/.test(transaction.channel)
+    ? transaction.channel.toLowerCase()
+    : 'unknown'
 
   const metadata = isRecord(transaction.metadata) ? transaction.metadata : null
   const booking = metadata && isRecord(metadata.booka_booking) ? metadata.booka_booking : null
@@ -136,6 +140,7 @@ export async function POST(request: Request) {
     p_deposit_paid_kobo: booking.deposit_paid_kobo,
     p_deposit_percent: booking.deposit_percent,
     p_bookable_items: items,
+    p_payment_method: paymentMethod,
   })
 
   if (error) {

@@ -22,6 +22,7 @@
     "gsap": "^3.15.1",
     "lucide-react": "^1.16.0",
     "next": "16.4.5",
+    "nodemailer": "^10.6.3",
     "react": "^19",
     "react-dom": "^19",
     "serwist": "^9.5.15",
@@ -32,6 +33,7 @@
   "devDependencies": {
     "@tailwindcss/postcss": "^4.3.3",
     "@types/node": "^24",
+    "@types/nodemailer": "^8.0.2",
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "postcss": "^8.5",

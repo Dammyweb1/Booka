@@ -51,6 +51,10 @@ interface ConfirmedBooking {
   amount: number
   deposit_paid_kobo: number
   payment_status: 'unpaid' | 'paid'
+  payment_method?: string | null
+  balance_paid_kobo?: number
+  balance_payment_status?: 'unpaid' | 'pending' | 'paid'
+  balance_payment_method?: string | null
 }
 
 function formatLocalDate(date: Date) {
@@ -197,8 +201,9 @@ export default function BusinessBookingPage() {
 
   useEffect(() => {
     const url = new URL(window.location.href)
+    const balanceReference = url.searchParams.get('balance_reference')
     const reference = url.searchParams.get('reference') || url.searchParams.get('trxref')
-    if (!reference) return
+    if (!reference && !balanceReference) return
 
     let active = true
     setIsVerifyingPayment(true)
@@ -206,11 +211,14 @@ export default function BusinessBookingPage() {
 
     void (async () => {
       try {
-        const response = await fetch('/api/payments/verify', {
+        const response = await fetch(
+          balanceReference ? '/api/payments/balance/verify' : '/api/payments/verify',
+          {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ reference }),
-        })
+          body: JSON.stringify({ reference: balanceReference ?? reference }),
+          }
+        )
         const result = await response.json() as {
           error?: string
           booking?: ConfirmedBooking
@@ -227,12 +235,14 @@ export default function BusinessBookingPage() {
         setCustomerPhone(result.booking.client_phone)
         setCustomerEmail(result.booking.client_email)
         setBookingConfirmed(true)
+        url.searchParams.delete('balance_reference')
         url.searchParams.delete('reference')
         url.searchParams.delete('trxref')
         window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`)
       } catch (error) {
         if (active) {
           setBookingError(error instanceof Error ? error.message : 'Could not verify the Paystack payment.')
+          url.searchParams.delete('balance_reference')
           url.searchParams.delete('reference')
           url.searchParams.delete('trxref')
           window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`)
@@ -793,7 +803,7 @@ export default function BusinessBookingPage() {
                       </span>
                     </div>
                     <div className="border-t border-[#eee7df] pt-3 flex justify-between items-baseline">
-                      <span className="font-semibold text-sm text-[#1e1c1a]">Balance due at business</span>
+                        <span className="font-semibold text-sm text-[#1e1c1a]">Balance due at appointment</span>
                       <span className="text-2xl font-bold tracking-tight text-[#d46b4f]">
                         {formatNairaKobo(totalServicePrice * 100 - depositPaidKobo)}
                       </span>
@@ -809,7 +819,7 @@ export default function BusinessBookingPage() {
                   </p>
                   <p className="flex items-center gap-2">
                     <CheckCircle2 size={13} className="text-[#528361] shrink-0" />
-                    <span>Pay the remaining balance directly to the business</span>
+                    <span>Pay the remaining balance at the appointment or through a secure link from the business</span>
                   </p>
                   <p className="flex items-center gap-2">
                     <CheckCircle2 size={13} className="text-[#528361] shrink-0" />
@@ -902,17 +912,47 @@ export default function BusinessBookingPage() {
                   </span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-[#8c847c]">30% deposit paid</span>
+                  <span className="text-[#8c847c]">
+                    {confirmedBooking && confirmedBooking.amount > 0
+                      ? `${Number((confirmedBooking.deposit_paid_kobo / confirmedBooking.amount).toFixed(1))}% deposit paid`
+                      : 'Deposit paid'}
+                  </span>
                   <span className="font-semibold text-[#528361]">
                     {formatNairaKobo(confirmedBooking?.deposit_paid_kobo ?? depositPaidKobo)}
                   </span>
                 </div>
-                <div className="flex justify-between border-t border-[#eee7df] pt-3 text-sm">
-                  <span className="font-bold text-[#1e1c1a]">Remaining balance</span>
-                  <span className="font-bold text-[#d46b4f]">
-                    {formatNairaKobo((confirmedBooking?.amount ?? totalServicePrice) * 100 - (confirmedBooking?.deposit_paid_kobo ?? depositPaidKobo))}
-                  </span>
-                </div>
+                {(() => {
+                  const balancePaidKobo = confirmedBooking?.balance_paid_kobo ?? 0
+                  const balanceDueKobo = Math.max(
+                    0,
+                    (confirmedBooking?.amount ?? totalServicePrice) * 100 -
+                      (confirmedBooking?.deposit_paid_kobo ?? depositPaidKobo) -
+                      balancePaidKobo
+                  )
+                  return (
+                    <>
+                      {balancePaidKobo > 0 && (
+                        <div className="flex justify-between">
+                          <span className="text-[#8c847c]">Remaining balance paid</span>
+                          <span className="font-semibold text-[#528361]">{formatNairaKobo(balancePaidKobo)}</span>
+                        </div>
+                      )}
+                      <div className="flex justify-between border-t border-[#eee7df] pt-3 text-sm">
+                        <span className="font-bold text-[#1e1c1a]">
+                          {balanceDueKobo > 0 ? 'Balance due at appointment' : 'Balance remaining'}
+                        </span>
+                        <span className={`font-bold ${balanceDueKobo > 0 ? 'text-[#d46b4f]' : 'text-[#528361]'}`}>
+                          {formatNairaKobo(balanceDueKobo)}
+                        </span>
+                      </div>
+                      {confirmedBooking?.balance_payment_method && balancePaidKobo > 0 && (
+                        <p className="text-right text-[10px] text-[#8c847c]">
+                          Paid by {confirmedBooking.balance_payment_method.replace(/[_-]+/g, ' ')}
+                        </p>
+                      )}
+                    </>
+                  )
+                })()}
               </div>
 
               {/* Action Buttons */}

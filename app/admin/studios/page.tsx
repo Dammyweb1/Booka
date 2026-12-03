@@ -143,10 +143,10 @@ export default function AdminStudiosPage() {
               slug: `/${row.slug.replace(/^\/+/, '')}`,
               owner: row.owner_name,
               contact: [row.email, row.phone].filter(Boolean).join(' · '),
-              bank: bank || 'Bank details required',
+              bank,
               accountNumber,
               accountName: row.account_name ?? '',
-              subaccountCode: subaccountCode || 'None',
+              subaccountCode,
               feeShare: `${studioShare}% / ${platformFee}%`,
               studioShare,
               platformFee,
@@ -492,16 +492,16 @@ export default function AdminStudiosPage() {
                     <td className="py-4 font-mono text-[#756f69]">{studio.slug}</td>
 
                     <td className="py-4 text-[#1e1c1a]">
-                      {studio.status === 'Ready' ? (
+                      {studio.bank ? (
                         <span>{studio.bank}</span>
                       ) : (
-                        <span className="text-[#756f69] italic">{studio.bank}</span>
+                        <span className="text-[#756f69] italic">Not provided</span>
                       )}
                     </td>
 
                     <td className="py-4 font-mono text-xs">
-                      {studio.subaccountCode === 'None' ? (
-                        <span className="text-[#756f69]">None</span>
+                      {!studio.subaccountCode ? (
+                        <span className="text-[#756f69]">Not created</span>
                       ) : (
                         <span className="text-[#1e1c1a]">{studio.subaccountCode}</span>
                       )}
@@ -673,43 +673,58 @@ export default function AdminStudiosPage() {
               </div>
 
               {/* Settlement Account */}
-              <div className="mt-8 space-y-4">
-                <div className="flex items-center justify-between">
-                  <h3 className="text-sm font-semibold text-[#1e1c1a]">Settlement account</h3>
-                  <span className="text-[10px] font-mono tracking-wider uppercase text-[#8c847c]">
-                    POWERED BY PAYSTACK
+              <div className="mt-8 rounded-2xl border border-[#e5ddd4] bg-[#faf8f5] p-4">
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <h3 className="text-sm font-semibold text-[#1e1c1a]">Settlement account</h3>
+                    <p className="mt-1 text-[11px] leading-5 text-[#756f69]">
+                      Payout details managed through Paystack.
+                    </p>
+                  </div>
+                  <span className="shrink-0 rounded-full border border-[#ded8cf] bg-white px-2.5 py-1 text-[9px] font-semibold tracking-wider text-[#756f69]">
+                    PAYSTACK
                   </span>
                 </div>
 
-                <div className="space-y-3 text-xs">
-                  <div className="flex justify-between py-1.5 border-b border-[#f0ece4]">
-                    <span className="text-[#756f69]">Subaccount code</span>
-                    <span className="font-mono font-semibold text-[#1e1c1a]">
-                      {selectedStudio.subaccountCode}
-                    </span>
+                <div className="mt-4 grid grid-cols-2 gap-2.5 text-xs">
+                  <div className="min-w-0 rounded-xl border border-[#eee7df] bg-white p-3">
+                    <p className="text-[10px] font-medium uppercase tracking-wide text-[#8c847c]">Settlement bank</p>
+                    <p className={`mt-1 break-words font-medium ${selectedStudio.bank ? 'text-[#1e1c1a]' : 'text-[#8c847c]'}`}>
+                      {selectedStudio.bank || 'Not provided'}
+                    </p>
                   </div>
 
-                  <div className="flex justify-between py-1.5 border-b border-[#f0ece4]">
-                    <span className="text-[#756f69]">Settlement bank</span>
-                    <span className="text-[#1e1c1a] font-medium">{selectedStudio.bank}</span>
+                  <div className="min-w-0 rounded-xl border border-[#eee7df] bg-white p-3">
+                    <p className="text-[10px] font-medium uppercase tracking-wide text-[#8c847c]">Account number</p>
+                    <p className={`mt-1 break-all font-mono ${selectedStudio.accountNumber ? 'text-[#1e1c1a]' : 'text-[#8c847c]'}`}>
+                      {selectedStudio.accountNumber || 'Not provided'}
+                    </p>
                   </div>
 
-                  <div className="flex justify-between py-1.5 border-b border-[#f0ece4]">
-                    <span className="text-[#756f69]">Account number</span>
-                    <span className="font-mono text-[#1e1c1a]">{selectedStudio.accountNumber || 'Pending'}</span>
+                  <div className="min-w-0 rounded-xl border border-[#eee7df] bg-white p-3">
+                    <p className="text-[10px] font-medium uppercase tracking-wide text-[#8c847c]">Account name</p>
+                    <p className={`mt-1 break-words font-medium ${selectedStudio.accountName ? 'text-[#1e1c1a]' : 'text-[#8c847c]'}`}>
+                      {selectedStudio.accountName || 'Not provided'}
+                    </p>
                   </div>
 
-                  <div className="flex justify-between py-1.5 border-b border-[#f0ece4]">
-                    <span className="text-[#756f69]">Account name</span>
-                    <span className="text-[#1e1c1a] font-medium">{selectedStudio.accountName || 'Pending'}</span>
+                  <div className="min-w-0 rounded-xl border border-[#eee7df] bg-white p-3">
+                    <p className="text-[10px] font-medium uppercase tracking-wide text-[#8c847c]">Subaccount code</p>
+                    <p className={`mt-1 break-all font-mono ${selectedStudio.subaccountCode ? 'text-[#1e1c1a]' : 'text-[#8c847c]'}`}>
+                      {selectedStudio.subaccountCode || 'Not created'}
+                    </p>
                   </div>
+                </div>
 
-                  <div className="flex justify-between py-1.5">
-                    <span className="text-[#756f69]">Verification</span>
-                    <span className={`font-semibold flex items-center gap-1 ${selectedStudio.status === 'Ready' ? 'text-[#528361]' : 'text-[#c0822e]'}`}>
-                      {selectedStudio.status === 'Ready' ? 'Details present' : 'Details incomplete'}
-                    </span>
-                  </div>
+                <div className={`mt-3 flex items-center justify-between rounded-xl px-3 py-2.5 text-xs ${
+                  selectedStudio.status === 'Ready'
+                    ? 'bg-[#edf5ef] text-[#528361]'
+                    : 'bg-[#fcf5e8] text-[#a47328]'
+                }`}>
+                  <span className="font-medium">Setup status</span>
+                  <span className="font-semibold">
+                    {selectedStudio.status === 'Ready' ? 'Complete' : 'Incomplete'}
+                  </span>
                 </div>
               </div>
 
