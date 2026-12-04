@@ -233,25 +233,39 @@ export async function GET(request: Request) {
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL
   const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY
   const paystackSecret = process.env.PAYSTACK_SECRET_KEY
-  const smtpHost = process.env.ZOHO_SMTP_HOST || 'smtp.zoho.com'
-  const smtpPort = Number(process.env.ZOHO_SMTP_PORT || 465)
-  const smtpUser = process.env.ZOHO_SMTP_USER
-  const smtpPassword = process.env.ZOHO_SMTP_PASSWORD
-  const smtpFrom = process.env.ZOHO_SMTP_FROM || smtpUser
+  const smtpHost = process.env.ZEPTOMAIL_SMTP_HOST || 'smtp.zeptomail.com'
+  const smtpPort = Number(process.env.ZEPTOMAIL_SMTP_PORT || 465)
+  const smtpUser = process.env.ZEPTOMAIL_SMTP_USER
+  const smtpPassword = process.env.ZEPTOMAIL_SMTP_PASSWORD
+  const smtpFrom = process.env.ZEPTOMAIL_SMTP_FROM || smtpUser
 
   if (
-    !cronSecret ||
-    !supabaseUrl ||
-    !serviceRoleKey ||
-    !paystackSecret ||
-    !smtpUser ||
-    !smtpPassword ||
-    !smtpFrom ||
+    !cronSecret?.trim() ||
+    !supabaseUrl?.trim() ||
+    !serviceRoleKey?.trim() ||
+    !paystackSecret?.trim() ||
+    !smtpUser?.trim() ||
+    !smtpPassword?.trim() ||
+    !smtpFrom?.trim() ||
     !Number.isInteger(smtpPort) ||
     smtpPort < 1 ||
     smtpPort > 65535
   ) {
-    return Response.json({ error: 'Balance reminder processing is not configured.' }, { status: 503 })
+    const missingConfiguration: string[] = []
+    if (!cronSecret?.trim()) missingConfiguration.push('CRON_SECRET')
+    if (!supabaseUrl?.trim()) missingConfiguration.push('NEXT_PUBLIC_SUPABASE_URL')
+    if (!serviceRoleKey?.trim()) missingConfiguration.push('SUPABASE_SERVICE_ROLE_KEY')
+    if (!paystackSecret?.trim()) missingConfiguration.push('PAYSTACK_SECRET_KEY')
+    if (!smtpUser?.trim()) missingConfiguration.push('ZEPTOMAIL_SMTP_USER')
+    if (!smtpPassword?.trim()) missingConfiguration.push('ZEPTOMAIL_SMTP_PASSWORD')
+    if (!smtpFrom?.trim()) missingConfiguration.push('ZEPTOMAIL_SMTP_FROM')
+    if (!Number.isInteger(smtpPort) || smtpPort < 1 || smtpPort > 65535) {
+      missingConfiguration.push('ZEPTOMAIL_SMTP_PORT (must be an integer from 1 to 65535)')
+    }
+    return Response.json(
+      { error: 'Balance reminder processing is not configured.', missing: missingConfiguration },
+      { status: 503 },
+    )
   }
   if (!isAuthorized(request, cronSecret)) {
     return Response.json({ error: 'Unauthorized.' }, { status: 401 })

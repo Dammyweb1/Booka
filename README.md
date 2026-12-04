@@ -44,20 +44,20 @@ SUPABASE_SERVICE_ROLE_KEY=
 PAYSTACK_SECRET_KEY=
 NEXT_PUBLIC_SITE_URL=http://localhost:3000
 CRON_SECRET=
-ZOHO_SMTP_HOST=smtp.zoho.com
-ZOHO_SMTP_PORT=465
-ZOHO_SMTP_USER=
-ZOHO_SMTP_PASSWORD=
-ZOHO_SMTP_FROM=
+ZEPTOMAIL_SMTP_HOST=smtp.zeptomail.com
+ZEPTOMAIL_SMTP_PORT=465
+ZEPTOMAIL_SMTP_USER=
+ZEPTOMAIL_SMTP_PASSWORD=
+ZEPTOMAIL_SMTP_FROM=
 ```
 
-Keep secret values private. Never expose `SUPABASE_SERVICE_ROLE_KEY`, `PAYSTACK_SECRET_KEY`, `CRON_SECRET`, or `ZOHO_SMTP_PASSWORD` in browser code, commit them to GitHub, or assign them to a `NEXT_PUBLIC_` variable. The `.gitignore` file excludes `.env*` files.
+Keep secret values private. Never expose `SUPABASE_SERVICE_ROLE_KEY`, `PAYSTACK_SECRET_KEY`, `CRON_SECRET`, or `ZEPTOMAIL_SMTP_PASSWORD` in browser code, commit them to GitHub, or assign them to a `NEXT_PUBLIC_` variable. The `.gitignore` file excludes `.env*` files.
 
 Browser Supabase sessions are stored in browser storage rather than request cookies to avoid oversized Vercel request headers. After upgrading from a cookie-based deployment, clear the site's existing cookies once and sign in again.
 
 ### Automated balance-payment reminders
 
-The app sends a Paystack balance link by Zoho SMTP when a deposit-paid appointment with an outstanding balance is within 24 hours. The customer must have a valid email address and the studio must have a Paystack settlement subaccount. App SMTP settings are separate from Supabase Auth SMTP settings. Set the SMTP variables above in Vercel (use the SMTP host for your Zoho region and a Zoho app password). Set a strong `CRON_SECRET` in Vercel as well. Payment initialization remains restricted to Paystack sandbox keys (`sk_test_`).
+The app sends a Paystack balance link by ZeptoMail SMTP when a deposit-paid appointment with an outstanding balance is within 24 hours. The customer must have a valid email address and the studio must have a Paystack settlement subaccount. App SMTP settings are separate from Supabase Auth SMTP settings. Set the variables above in Vercel using the SMTP server, port, username, SMTP token, and verified sender from ZeptoMail. Set a strong `CRON_SECRET` in Vercel as well. Payment initialization remains restricted to Paystack sandbox keys (`sk_test_`).
 
 For an existing Supabase project that already has the balance-payment columns and RPCs, run [`supabase/balance-reminders.sql`](./supabase/balance-reminders.sql) in the SQL Editor. If the balance-payment schema has not been applied yet, apply those balance-payment changes first; do not rerun the full schema just for reminders.
 
