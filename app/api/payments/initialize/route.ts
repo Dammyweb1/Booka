@@ -1,16 +1,6 @@
 import { createClient } from '@supabase/supabase-js'
-
-const BOOKING_TIMES = new Set([
-  '09:00 AM',
-  '10:15 AM',
-  '11:30 AM',
-  '01:00 PM',
-  '02:30 PM',
-  '03:45 PM',
-  '05:00 PM',
-  '06:15 PM',
-  '07:30 PM',
-])
+import { getPaystackCheckoutUrl, paystackRequest } from '@/lib/paystack'
+import { parseAppointmentTime } from '@/lib/booking-time-slots'
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null
@@ -66,6 +56,9 @@ export async function POST(request: Request) {
     appointmentTime,
   } = body
   const items = parseBookingSelections(submittedItems)
+  const appointmentTimeSlot = typeof appointmentTime === 'string'
+    ? parseAppointmentTime(appointmentTime)
+    : null
 
   if (
     !items ||
@@ -75,7 +68,7 @@ export async function POST(request: Request) {
     typeof clientEmail !== 'string' || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clientEmail) || clientEmail.length > 254 ||
     typeof clientNotes !== 'string' || clientNotes.length > 1000 ||
     typeof appointmentDate !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(appointmentDate) ||
-    typeof appointmentTime !== 'string' || !BOOKING_TIMES.has(appointmentTime)
+    !appointmentTimeSlot
   ) {
     return Response.json({ error: 'Please provide valid booking details and a valid email address.' }, { status: 400 })
   }
@@ -103,11 +96,14 @@ export async function POST(request: Request) {
       { status: 503 }
     )
   }
-  if (!paystackSecret.startsWith('sk_test_')) {
-    return Response.json(
-      { error: 'Booking checkout is currently configured for Paystack sandbox test mode only.' },
-      { status: 503 }
-    )
+  try {
+    if (!/^sk_(test|live)_[A-Za-z0-9]+$/.test(paystackSecret)) {
+      throw new Error('Paystack secret key must be a test or live secret key.')
+    }
+  } catch (error) {
+    return Response.json({
+      error: error instanceof Error ? error.message : 'Paystack payment processing is misconfigured.',
+    }, { status: 503 })
   }
 
   const supabase = createClient(supabaseUrl, serviceRoleKey, {
@@ -146,7 +142,7 @@ export async function POST(request: Request) {
   }
   if (!business.paystack_subaccount_code?.trim()) {
     return Response.json(
-      { error: 'This studio has not completed its Paystack settlement setup. Please contact the studio before booking.' },
+      { error: 'This studio has not completed its Paystack settlement setup yet. Please contact the studio before booking.' },
       { status: 409 }
     )
   }
@@ -180,7 +176,7 @@ export async function POST(request: Request) {
 
   const { data: availableAddons, error: addonsError } = await supabase
     .from('service_addons')
-    .select('id, service_id, name, price, duration_minutes')
+    .select('id, service_id, name, price, duration_minutes, available_time_slots')
     .eq('business_id', business.business_id)
     .in('service_id', categoryIds)
     .in('id', addonIds)
@@ -197,6 +193,12 @@ export async function POST(request: Request) {
   ).filter((addon): addon is NonNullable<typeof addon> => addon !== undefined)
   if (selectedAddons.length !== items.length) {
     return Response.json({ error: 'One or more selected items are no longer available.' }, { status: 400 })
+  }
+  if (!selectedAddons.every((addon) =>
+    Array.isArray(addon.available_time_slots) &&
+    addon.available_time_slots.includes(appointmentTimeSlot)
+  )) {
+    return Response.json({ error: 'The selected items are not available at this time. Choose another time.' }, { status: 400 })
   }
 
   const normalizedClientPhone = clientPhone.trim()
@@ -236,17 +238,21 @@ export async function POST(request: Request) {
   const depositPaidKobo = Math.round(totalPrice * depositPercent)
   const reference = `booka_${crypto.randomUUID()}`
   const siteUrl = (process.env.NEXT_PUBLIC_SITE_URL || new URL(request.url).origin).replace(/\/+$/, '')
+  const successUrl = new URL(`/${encodeURIComponent(slug)}`, siteUrl)
+  successUrl.searchParams.set('payment_reference', reference)
+  if (['localhost', '127.0.0.1', '::1'].includes(new URL(siteUrl).hostname)) {
+    return Response.json(
+      { error: 'Paystack checkout requires a publicly reachable site URL. Configure NEXT_PUBLIC_SITE_URL or use a public development tunnel.' },
+      { status: 503 }
+    )
+  }
 
-  let paystackResponse: Response
+  let result: unknown
   try {
-    paystackResponse = await fetch('https://api.paystack.co/transaction/initialize', {
+    result = await paystackRequest('/transaction/initialize', {
       method: 'POST',
-      headers: {
-        Authorization: `Bearer ${paystackSecret}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        email: clientEmail.trim(),
+      body: {
+        email: normalizedClientEmail,
         amount: depositPaidKobo,
         currency: 'NGN',
         reference,
@@ -255,7 +261,7 @@ export async function POST(request: Request) {
           ? { transaction_charge: Math.round(depositPaidKobo * platformFeePercent / 100) }
           : {}),
         bearer: business.fee_bearer,
-        callback_url: `${siteUrl}/${encodeURIComponent(slug)}`,
+        callback_url: successUrl.toString(),
         metadata: {
           booka_booking: {
             slug,
@@ -264,8 +270,8 @@ export async function POST(request: Request) {
               addon_id: item.addonId,
             })),
             client_name: clientName.trim(),
-            client_phone: clientPhone.trim(),
-            client_email: clientEmail.trim(),
+            client_phone: normalizedClientPhone,
+            client_email: normalizedClientEmail,
             client_notes: clientNotes.trim(),
             appointment_date: appointmentDate,
             appointment_time: appointmentTime,
@@ -273,35 +279,32 @@ export async function POST(request: Request) {
             deposit_percent: depositPercent,
           },
         },
-      }),
-      cache: 'no-store',
-      signal: AbortSignal.timeout(15000),
+      },
     })
-  } catch {
-    return Response.json({ error: 'Could not connect to Paystack. Please try again.' }, { status: 502 })
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Could not initialize Paystack checkout.'
+    return Response.json(
+      { error: message },
+      { status: 502 }
+    )
   }
 
-  let result: unknown
+  if (!isRecord(result) || result.status !== true || !isRecord(result.data)) {
+    return Response.json({ error: 'Paystack returned an invalid checkout response.' }, { status: 502 })
+  }
+  let checkoutUrl: string
   try {
-    result = await paystackResponse.json()
-  } catch {
-    return Response.json({ error: 'Paystack returned an invalid response.' }, { status: 502 })
+    checkoutUrl = getPaystackCheckoutUrl(result.data.authorization_url)
+  } catch (error) {
+    return Response.json({
+      error: error instanceof Error ? error.message : 'Paystack returned an invalid payment link.',
+    }, { status: 502 })
   }
-  if (
-    !paystackResponse.ok ||
-    !isRecord(result) ||
-    result.status !== true ||
-    !isRecord(result.data) ||
-    typeof result.data.authorization_url !== 'string'
-  ) {
-    const message = isRecord(result) && typeof result.message === 'string'
-      ? result.message
-      : 'Could not initialize Paystack checkout.'
-    return Response.json({ error: message }, { status: 502 })
+  if (result.data.reference !== reference) {
+    return Response.json({ error: 'Paystack returned a mismatched payment reference.' }, { status: 502 })
   }
-
   return Response.json({
-    authorizationUrl: result.data.authorization_url,
+    authorizationUrl: checkoutUrl,
     reference,
   })
 }

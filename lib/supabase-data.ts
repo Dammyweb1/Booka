@@ -14,7 +14,6 @@ type BusinessRow = {
   currency: string
   auto_confirm: boolean
   email_alerts: boolean
-  sms_alerts: boolean
   cancellation_window: string
 }
 
@@ -71,6 +70,7 @@ export async function loadBusinessWorkspace(userId: string): Promise<BusinessWor
       name: row.name,
       price: row.price,
       durationMinutes: row.duration_minutes,
+      availableTimeSlots: row.available_time_slots ?? [],
       isActive: row.is_active,
     }
     const addons = addonsByService.get(row.service_id) ?? []
@@ -117,11 +117,11 @@ export async function loadBusinessWorkspace(userId: string): Promise<BusinessWor
     deposit_paid_kobo: row.deposit_paid_kobo,
     payment_status: row.payment_status,
     paymentMethod: row.payment_method ?? undefined,
-    paystackReference: row.paystack_reference ?? undefined,
+    paymentReference: row.payment_reference ?? undefined,
     balancePaidKobo: row.balance_paid_kobo ?? 0,
     balancePaymentStatus: row.balance_payment_status ?? 'unpaid',
     balancePaymentMethod: row.balance_payment_method ?? undefined,
-    balancePaystackReference: row.balance_paystack_reference ?? undefined,
+    balancePaymentReference: row.balance_payment_reference ?? undefined,
     balancePaymentUrl: row.balance_payment_url ?? undefined,
     balancePaidAt: row.balance_paid_at ?? undefined,
     status: row.status,
@@ -163,7 +163,6 @@ export async function loadBusinessWorkspace(userId: string): Promise<BusinessWor
       currency: business.currency,
       autoConfirm: business.auto_confirm,
       emailAlerts: business.email_alerts,
-      smsAlerts: business.sms_alerts,
       cancellationWindow: business.cancellation_window,
     },
     services,
@@ -186,11 +185,25 @@ export async function saveBusinessSettings(settings: BusinessSettings, userId: s
     currency: settings.currency,
     auto_confirm: settings.autoConfirm,
     email_alerts: settings.emailAlerts,
-    sms_alerts: settings.smsAlerts,
     cancellation_window: settings.cancellationWindow,
     updated_at: new Date().toISOString(),
   }).eq('owner_id', userId)
   requireNoError(error)
+}
+
+export async function saveBusinessLogo(userId: string, logoUrl: string) {
+  const supabase = createSupabaseClient()
+  const { data, error } = await supabase
+    .from('businesses')
+    .update({ logo_url: logoUrl, updated_at: new Date().toISOString() })
+    .eq('owner_id', userId)
+    .select('business_id')
+    .maybeSingle()
+
+  requireNoError(error, 'Saving business logo')
+  if (!data) {
+    throw new Error('No business profile is linked to this account.')
+  }
 }
 
 export async function saveServices(services: Service[], businessId: string) {
@@ -234,6 +247,7 @@ export async function saveServiceAddons(addons: ServiceAddon[], serviceId: strin
       name: addon.name,
       price: addon.price,
       duration_minutes: addon.durationMinutes,
+      available_time_slots: addon.availableTimeSlots,
       is_active: addon.isActive,
     })),
     { onConflict: 'business_id,service_id,id' }
@@ -303,11 +317,11 @@ export async function saveAppointments(appointments: Appointment[], businessId: 
       deposit_paid_kobo: appointment.deposit_paid_kobo,
       payment_status: appointment.payment_status,
       payment_method: appointment.paymentMethod ?? null,
-      paystack_reference: appointment.paystackReference ?? null,
+      payment_reference: appointment.paymentReference ?? null,
       balance_paid_kobo: appointment.balancePaidKobo ?? 0,
       balance_payment_status: appointment.balancePaymentStatus ?? 'unpaid',
       balance_payment_method: appointment.balancePaymentMethod ?? null,
-      balance_paystack_reference: appointment.balancePaystackReference ?? null,
+      balance_payment_reference: appointment.balancePaymentReference ?? null,
       balance_payment_url: appointment.balancePaymentUrl ?? null,
       balance_paid_at: appointment.balancePaidAt ?? null,
       status: appointment.status,

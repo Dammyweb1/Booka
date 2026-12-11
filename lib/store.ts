@@ -241,6 +241,5 @@ export const INITIAL_SETTINGS: BusinessSettings = {
   currency: 'NGN (₦) — Nigerian Naira',
   autoConfirm: true,
   emailAlerts: true,
-  smsAlerts: false,
   cancellationWindow: '24 hours before appointment',
 }

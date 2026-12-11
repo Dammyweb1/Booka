@@ -51,13 +51,8 @@ create policy "Admins can view their own record"
 
 drop policy if exists "Admins can insert their own record" on public.platform_admins;
 
--- Add Paystack subaccount and fee configuration to businesses
+-- Add payment fee configuration to businesses
 alter table public.businesses
-  add column if not exists paystack_subaccount_code text,
-  add column if not exists settlement_bank text,
-  add column if not exists bank_code text,
-  add column if not exists account_number text,
-  add column if not exists account_name text,
   add column if not exists fee_share_percent numeric not null default 97.0,
   add column if not exists platform_fee_percent numeric not null default 3.0,
   add column if not exists fee_bearer text not null default 'subaccount';
@@ -82,6 +77,27 @@ create table if not exists public.businesses (
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
+
+alter table public.businesses
+  add column if not exists bachs_sandbox_account_id text,
+  add column if not exists bachs_live_account_id text;
+
+alter table public.businesses
+  add column if not exists paystack_subaccount_code text,
+  add column if not exists settlement_bank text,
+  add column if not exists bank_code text,
+  add column if not exists account_number text,
+  add column if not exists account_name text;
+create unique index if not exists businesses_paystack_subaccount_uidx
+  on public.businesses (paystack_subaccount_code)
+  where paystack_subaccount_code is not null;
+
+create unique index if not exists businesses_bachs_sandbox_account_uidx
+  on public.businesses (bachs_sandbox_account_id)
+  where bachs_sandbox_account_id is not null;
+create unique index if not exists businesses_bachs_live_account_uidx
+  on public.businesses (bachs_live_account_id)
+  where bachs_live_account_id is not null;
 
 update auth.users
 set raw_user_meta_data = raw_user_meta_data - 'logo_url'
@@ -133,12 +149,20 @@ create table if not exists public.service_addons (
   name text not null,
   price integer not null check (price >= 0),
   duration_minutes integer not null default 0 check (duration_minutes >= 0),
+  available_time_slots text[] not null default array[
+    '09:00', '10:15', '11:30', '13:00', '14:30', '15:45', '17:00', '18:15', '19:30'
+  ]::text[],
   is_active boolean not null default false,
   created_at timestamptz not null default now(),
   primary key (business_id, service_id, id),
   foreign key (business_id, service_id)
     references public.services (business_id, id) on delete cascade
 );
+
+alter table public.service_addons
+  add column if not exists available_time_slots text[] not null default array[
+    '09:00', '10:15', '11:30', '13:00', '14:30', '15:45', '17:00', '18:15', '19:30'
+  ]::text[];
 
 create table if not exists public.appointments (
   id text primary key,
@@ -153,9 +177,15 @@ create table if not exists public.appointments (
   appointment_date date not null,
   amount integer not null check (amount >= 0),
   selected_addons jsonb not null default '[]'::jsonb,
-  status text not null check (status in ('Paid', 'Confirmed', 'Pending', 'Archived', 'Rejected')),
+  status text not null check (status in ('Paid', 'Confirmed', 'Pending', 'Archived', 'Rejected', 'Cancelled')),
   created_at timestamptz not null default now()
 );
+
+alter table public.appointments
+  drop constraint if exists appointments_status_check;
+alter table public.appointments
+  add constraint appointments_status_check
+  check (status in ('Paid', 'Confirmed', 'Pending', 'Archived', 'Rejected', 'Cancelled'));
 
 create table if not exists public.clients (
   id text primary key,
@@ -296,7 +326,9 @@ begin
   );
 
   for selected_service in
-    select jsonb_array_elements_text(coalesce(metadata->'selected_services', '[]'::jsonb))
+    select jsonb_array_elements_text(
+      coalesce(nullif(metadata->'selected_services', 'null'::jsonb), '[]'::jsonb)
+    )
   loop
     service_index := service_index + 1;
     case selected_service
@@ -310,8 +342,7 @@ begin
         service_category := 'hair'; service_price := 0; service_duration := 90;
         service_color := 'bg-[#e7f2ea]'; service_icon_color := 'text-[#528361]';
       else
-        service_category := 'general'; service_price := 0; service_duration := 60;
-        service_color := 'bg-[#f0ded4]'; service_icon_color := 'text-[#9e503b]';
+        raise exception 'Unsupported business service: %', selected_service;
     end case;
 
     insert into public.services (
@@ -359,7 +390,8 @@ end;
 $$;
 
 alter table public.appointments
-  add column if not exists paystack_reference text,
+  add column if not exists payment_reference text,
+  add column if not exists bachs_charge_id text,
   add column if not exists deposit_paid_kobo integer not null default 0,
   add column if not exists payment_method text,
   add column if not exists balance_paid_kobo integer not null default 0
@@ -367,7 +399,8 @@ alter table public.appointments
   add column if not exists balance_payment_status text not null default 'unpaid'
     check (balance_payment_status in ('unpaid', 'pending', 'paid')),
   add column if not exists balance_payment_method text,
-  add column if not exists balance_paystack_reference text,
+  add column if not exists balance_payment_reference text,
+  add column if not exists balance_bachs_charge_id text,
   add column if not exists balance_payment_url text,
   add column if not exists balance_paid_at timestamptz,
   add column if not exists balance_reminder_claimed_at timestamptz,
@@ -376,13 +409,20 @@ alter table public.appointments
   add column if not exists payment_status text not null default 'unpaid'
     check (payment_status in ('unpaid', 'paid'));
 
-create unique index if not exists appointments_paystack_reference_uidx
-  on public.appointments (paystack_reference)
-  where paystack_reference is not null;
+create unique index if not exists appointments_payment_reference_uidx
+  on public.appointments (payment_reference)
+  where payment_reference is not null;
 
-create unique index if not exists appointments_balance_paystack_reference_uidx
-  on public.appointments (balance_paystack_reference)
-  where balance_paystack_reference is not null;
+create unique index if not exists appointments_balance_payment_reference_uidx
+  on public.appointments (balance_payment_reference)
+  where balance_payment_reference is not null;
+
+create unique index if not exists appointments_bachs_charge_id_uidx
+  on public.appointments (bachs_charge_id)
+  where bachs_charge_id is not null;
+create unique index if not exists appointments_balance_bachs_charge_id_uidx
+  on public.appointments (balance_bachs_charge_id)
+  where balance_bachs_charge_id is not null;
 
 create or replace function public.prevent_owner_payment_record_changes()
 returns trigger
@@ -395,11 +435,13 @@ begin
       if new.payment_status <> 'unpaid'
         or coalesce(new.deposit_paid_kobo, 0) <> 0
         or new.payment_method is not null
-        or new.paystack_reference is not null
+        or new.payment_reference is not null
+        or new.bachs_charge_id is not null
         or coalesce(new.balance_paid_kobo, 0) <> 0
         or new.balance_payment_status <> 'unpaid'
         or new.balance_payment_method is not null
-        or new.balance_paystack_reference is not null
+        or new.balance_payment_reference is not null
+        or new.balance_bachs_charge_id is not null
         or new.balance_payment_url is not null
         or new.balance_paid_at is not null
         or new.balance_reminder_claimed_at is not null
@@ -409,11 +451,13 @@ begin
     elsif new.payment_status is distinct from old.payment_status
       or new.deposit_paid_kobo is distinct from old.deposit_paid_kobo
       or new.payment_method is distinct from old.payment_method
-      or new.paystack_reference is distinct from old.paystack_reference
+      or new.payment_reference is distinct from old.payment_reference
+      or new.bachs_charge_id is distinct from old.bachs_charge_id
       or new.balance_paid_kobo is distinct from old.balance_paid_kobo
       or new.balance_payment_status is distinct from old.balance_payment_status
       or new.balance_payment_method is distinct from old.balance_payment_method
-      or new.balance_paystack_reference is distinct from old.balance_paystack_reference
+      or new.balance_payment_reference is distinct from old.balance_payment_reference
+      or new.balance_bachs_charge_id is distinct from old.balance_bachs_charge_id
       or new.balance_payment_url is distinct from old.balance_payment_url
       or new.balance_paid_at is distinct from old.balance_paid_at
       or new.balance_reminder_claimed_at is distinct from old.balance_reminder_claimed_at
@@ -443,6 +487,9 @@ drop function if exists public.create_paid_public_booking(
 drop function if exists public.create_paid_public_booking(
   text, text, text, text, text, date, text, text, integer, numeric, jsonb
 );
+drop function if exists public.create_paid_public_booking(
+  text, text, text, text, text, date, text, text, integer, numeric, jsonb, text
+);
 
 create or replace function public.create_paid_public_booking(
   p_slug text,
@@ -452,7 +499,7 @@ create or replace function public.create_paid_public_booking(
   p_client_notes text,
   p_appointment_date date,
   p_appointment_time text,
-  p_paystack_reference text,
+  p_payment_reference text,
   p_deposit_paid_kobo integer,
   p_deposit_percent numeric,
   p_bookable_items jsonb,
@@ -473,6 +520,8 @@ declare
   primary_item_name text;
   total_price integer;
   deposit_percent numeric;
+  appointment_slot text;
+  appointment_hour integer;
 begin
   if length(trim(coalesce(p_client_name, ''))) < 2
     or length(trim(coalesce(p_client_name, ''))) > 120
@@ -483,8 +532,8 @@ begin
     or p_appointment_date is null
     or p_appointment_date < current_date
     or p_appointment_date > current_date + 90
-    or trim(coalesce(p_paystack_reference, '')) = ''
-    or length(p_paystack_reference) > 100
+    or trim(coalesce(p_payment_reference, '')) = ''
+    or length(p_payment_reference) > 100
     or p_deposit_paid_kobo is null
     or p_deposit_paid_kobo <= 0
     or p_deposit_percent is null
@@ -492,12 +541,14 @@ begin
     or p_deposit_percent > 100
     or p_payment_method is null
     or p_payment_method !~ '^[a-zA-Z0-9_-]{1,40}$'
-    or trim(coalesce(p_appointment_time, '')) not in (
-      '09:00 AM', '10:15 AM', '11:30 AM', '01:00 PM',
-      '02:30 PM', '03:45 PM', '05:00 PM', '06:15 PM', '07:30 PM'
-    ) then
+    or trim(coalesce(p_appointment_time, '')) !~ '^(0[1-9]|1[0-2]):[0-5][0-9] (AM|PM)$' then
     raise exception 'Please provide valid paid booking details';
   end if;
+
+  appointment_hour := (substring(trim(p_appointment_time), 1, 2)::integer % 12)
+    + case when right(trim(p_appointment_time), 2) = 'PM' then 12 else 0 end;
+  appointment_slot := lpad(appointment_hour::text, 2, '0')
+    || ':' || substring(trim(p_appointment_time), 4, 2);
 
   if coalesce(jsonb_typeof(p_bookable_items), 'null') <> 'array' then
     raise exception 'Please select bookable items';
@@ -523,10 +574,11 @@ begin
 
   select * into appointment_row
   from public.appointments a
-  where a.paystack_reference = p_paystack_reference;
+  where a.payment_reference = p_payment_reference;
   if found then
     return jsonb_build_object(
       'id', appointment_row.id,
+      'created', false,
       'status', appointment_row.status,
       'client_name', appointment_row.client_name,
       'client_phone', appointment_row.client_phone,
@@ -587,6 +639,18 @@ begin
     raise exception 'One or more selected items are unavailable';
   end if;
 
+  if exists (
+    select 1
+    from jsonb_array_elements(p_bookable_items) as selection(item)
+    join public.service_addons a
+      on a.business_id = business_row.business_id
+      and a.service_id = selection.item->>'service_id'
+      and a.id = selection.item->>'addon_id'
+    where not (appointment_slot = any(a.available_time_slots))
+  ) then
+    raise exception 'The selected items are not available at this time';
+  end if;
+
   if p_deposit_paid_kobo <> round(total_price::numeric * p_deposit_percent) then
     raise exception 'The payment amount does not match the selected items';
   end if;
@@ -594,7 +658,7 @@ begin
   insert into public.appointments (
     id, business_id, client_name, client_email, client_phone, client_notes,
     service_id, service_name, appointment_time, appointment_date, amount, selected_addons, status,
-    paystack_reference, deposit_paid_kobo, payment_status, payment_method
+    payment_reference, deposit_paid_kobo, payment_status, payment_method
   ) values (
     'BK-' || upper(substr(replace(gen_random_uuid()::text, '-', ''), 1, 8)),
     business_row.business_id,
@@ -609,20 +673,21 @@ begin
     total_price,
     item_snapshot,
     case when business_row.auto_confirm then 'Confirmed' else 'Pending' end,
-    p_paystack_reference,
+    p_payment_reference,
     p_deposit_paid_kobo,
     'paid',
     p_payment_method
   )
-  on conflict (paystack_reference) where paystack_reference is not null do nothing
+  on conflict (payment_reference) where payment_reference is not null do nothing
   returning * into appointment_row;
 
   if not found then
     select * into appointment_row
     from public.appointments a
-    where a.paystack_reference = p_paystack_reference;
+    where a.payment_reference = p_payment_reference;
     return jsonb_build_object(
       'id', appointment_row.id,
+      'created', false,
       'status', appointment_row.status,
       'client_name', appointment_row.client_name,
       'client_phone', appointment_row.client_phone,
@@ -668,6 +733,7 @@ begin
 
   return jsonb_build_object(
     'id', appointment_row.id,
+    'created', true,
     'status', appointment_row.status,
     'client_name', appointment_row.client_name,
     'client_phone', appointment_row.client_phone,
@@ -686,6 +752,9 @@ begin
   );
 end;
 $$;
+
+drop function if exists public.owner_prepare_booking_balance_payment(text, text);
+drop function if exists public.owner_prepare_booking_balance_payment(text, text, text);
 
 create or replace function public.owner_prepare_booking_balance_payment(
   p_booking_id text,
@@ -750,13 +819,13 @@ begin
   end if;
 
   if appointment_row.balance_payment_status = 'pending'
-    and appointment_row.balance_paystack_reference is not null then
+    and appointment_row.balance_payment_reference is not null then
     return jsonb_build_object(
-      'reference', appointment_row.balance_paystack_reference,
+      'reference', appointment_row.balance_payment_reference,
       'balance_due_kobo', balance_due_kobo,
       'client_email', appointment_row.client_email,
       'slug', business_row.slug,
-      'subaccount', business_row.paystack_subaccount_code,
+      'paystack_subaccount_code', business_row.paystack_subaccount_code,
       'platform_fee_percent', business_row.platform_fee_percent,
       'fee_bearer', business_row.fee_bearer,
       'payment_url', appointment_row.balance_payment_url
@@ -764,18 +833,18 @@ begin
   end if;
 
   update public.appointments
-  set balance_paystack_reference = p_new_reference,
+  set balance_payment_reference = p_new_reference,
       balance_payment_status = 'pending',
       balance_payment_url = null
   where id = appointment_row.id
   returning * into appointment_row;
 
   return jsonb_build_object(
-    'reference', appointment_row.balance_paystack_reference,
+    'reference', appointment_row.balance_payment_reference,
     'balance_due_kobo', balance_due_kobo,
     'client_email', appointment_row.client_email,
     'slug', business_row.slug,
-    'subaccount', business_row.paystack_subaccount_code,
+    'paystack_subaccount_code', business_row.paystack_subaccount_code,
     'platform_fee_percent', business_row.platform_fee_percent,
     'fee_bearer', business_row.fee_bearer,
     'payment_url', appointment_row.balance_payment_url
@@ -783,7 +852,12 @@ begin
 end;
 $$;
 
-create or replace function public.claim_due_booking_balance_reminders(p_limit integer default 50)
+drop function if exists public.claim_due_booking_balance_reminders(integer);
+drop function if exists public.claim_due_booking_balance_reminders(integer, text);
+
+create or replace function public.claim_due_booking_balance_reminders(
+  p_limit integer default 50
+)
 returns table (
   booking_id text,
   client_email text,
@@ -795,7 +869,7 @@ returns table (
   balance_due_kobo bigint,
   reference text,
   payment_url text,
-  subaccount text,
+  paystack_subaccount_code text,
   platform_fee_percent numeric,
   fee_bearer text
 )
@@ -807,7 +881,6 @@ begin
   if auth.role() is distinct from 'service_role' then
     raise exception 'Not authorized' using errcode = '42501';
   end if;
-
   return query
   with candidates as (
     select a.id
@@ -850,15 +923,15 @@ begin
   claimed as (
     update public.appointments a
     set balance_payment_status = 'pending',
-        balance_paystack_reference = case
+        balance_payment_reference = case
           when a.balance_payment_status = 'pending'
-            and a.balance_paystack_reference is not null
-            then a.balance_paystack_reference
+            and a.balance_payment_reference is not null
+            then a.balance_payment_reference
           else 'booka_balance_' || gen_random_uuid()::text
         end,
         balance_payment_url = case
           when a.balance_payment_status = 'pending'
-            and a.balance_paystack_reference is not null
+            and a.balance_payment_reference is not null
             then a.balance_payment_url
           else null
         end,
@@ -876,7 +949,7 @@ begin
     claimed.appointment_date,
     claimed.appointment_time,
     claimed.amount::bigint * 100 - claimed.deposit_paid_kobo - claimed.balance_paid_kobo,
-    claimed.balance_paystack_reference,
+    claimed.balance_payment_reference,
     claimed.balance_payment_url,
     b.paystack_subaccount_code,
     b.platform_fee_percent,
@@ -906,7 +979,7 @@ begin
   set balance_reminder_sent_at = now(),
       balance_reminder_claimed_at = null
   where id = p_booking_id
-    and balance_paystack_reference = p_reference
+    and balance_payment_reference = p_reference
     and balance_payment_status = 'pending'
     and balance_reminder_claimed_at is not null
     and balance_reminder_sent_at is null;
@@ -938,12 +1011,12 @@ begin
         when balance_payment_url is null then 'unpaid'
         else 'pending'
       end,
-      balance_paystack_reference = case
+      balance_payment_reference = case
         when balance_payment_url is null then null
-        else balance_paystack_reference
+        else balance_payment_reference
       end
   where id = p_booking_id
-    and balance_paystack_reference = p_reference
+    and balance_payment_reference = p_reference
     and balance_payment_status = 'pending'
     and balance_reminder_sent_at is null;
 
@@ -976,7 +1049,7 @@ begin
 
   select * into appointment_row
   from public.appointments a
-  where a.balance_paystack_reference = p_reference
+  where a.balance_payment_reference = p_reference
   for update;
   if not found then
     return false;
@@ -1076,6 +1149,90 @@ $$;
 
 
 
+create or replace function public.validate_selected_business_services()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  selected_services jsonb := new.raw_user_meta_data->'selected_services';
+  selected_service text;
+begin
+  if selected_services is null or jsonb_typeof(selected_services) = 'null' then
+    return new;
+  end if;
+
+  if jsonb_typeof(selected_services) <> 'array' then
+    raise exception 'Selected business services must be an array.';
+  end if;
+
+  for selected_service in
+    select jsonb_array_elements_text(selected_services)
+  loop
+    if selected_service not in ('Barbing', 'Spa', 'Hair dressing') then
+      raise exception 'Unsupported business service: %', selected_service;
+    end if;
+  end loop;
+
+  return new;
+end;
+$$;
+
+create or replace function public.enforce_service_category_allowlist()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if tg_op = 'INSERT' then
+    if exists (
+      select 1
+      from public.services existing
+      where existing.id = new.id
+        and existing.business_id = new.business_id
+        and existing.category is not distinct from new.category
+        and existing.name is not distinct from new.name
+    ) then
+      return new;
+    end if;
+  end if;
+
+  if (
+    new.category = 'barbing'
+    and lower(regexp_replace(new.name, '[^a-z]', '', 'g')) = 'barbing'
+  ) or (
+    new.category = 'spa'
+    and lower(regexp_replace(new.name, '[^a-z]', '', 'g')) = 'spa'
+  ) or (
+    new.category = 'hair'
+    and lower(regexp_replace(new.name, '[^a-z]', '', 'g')) = 'hairdressing'
+  ) then
+    return new;
+  end if;
+
+  if tg_op = 'UPDATE' then
+    if old.category is not distinct from new.category
+      and old.name is not distinct from new.name then
+      return new;
+    end if;
+  end if;
+
+  raise exception 'Only Barbing, Spa, and Hair dressing categories can be added.';
+end;
+$$;
+
+drop trigger if exists validate_selected_business_services on auth.users;
+create trigger validate_selected_business_services
+  before insert on auth.users
+  for each row execute function public.validate_selected_business_services();
+
+drop trigger if exists enforce_service_category_allowlist on public.services;
+create trigger enforce_service_category_allowlist
+  before insert or update on public.services
+  for each row execute function public.enforce_service_category_allowlist();
+
 drop trigger if exists create_business_after_signup on auth.users;
 create trigger create_business_after_signup
   after insert on auth.users
@@ -1147,16 +1304,19 @@ select
   b.business_id,
   selected.name,
   selected.name || ' tailored for you',
-  case selected.name when 'Barbing' then 'barbing' when 'Spa' then 'spa' when 'Hair dressing' then 'hair' else 'general' end,
-  case selected.name when 'Barbing' then 45 when 'Spa' then 60 when 'Hair dressing' then 90 else 60 end,
+  case selected.name when 'Barbing' then 'barbing' when 'Spa' then 'spa' when 'Hair dressing' then 'hair' end,
+  case selected.name when 'Barbing' then 45 when 'Spa' then 60 when 'Hair dressing' then 90 end,
   0,
-  case selected.name when 'Barbing' then 'bg-[#eee7ff]' when 'Spa' then 'bg-[#ffe7df]' when 'Hair dressing' then 'bg-[#e7f2ea]' else 'bg-[#f0ded4]' end,
-  case selected.name when 'Barbing' then 'text-[#7253cb]' when 'Spa' then 'text-[#d46b4f]' when 'Hair dressing' then 'text-[#528361]' else 'text-[#9e503b]' end,
+  case selected.name when 'Barbing' then 'bg-[#eee7ff]' when 'Spa' then 'bg-[#ffe7df]' when 'Hair dressing' then 'bg-[#e7f2ea]' end,
+  case selected.name when 'Barbing' then 'text-[#7253cb]' when 'Spa' then 'text-[#d46b4f]' when 'Hair dressing' then 'text-[#528361]' end,
   false
 from auth.users u
 join public.businesses b on b.owner_id = u.id
-cross join lateral jsonb_array_elements_text(coalesce(u.raw_user_meta_data->'selected_services', '[]'::jsonb))
+cross join lateral jsonb_array_elements_text(
+  coalesce(nullif(u.raw_user_meta_data->'selected_services', 'null'::jsonb), '[]'::jsonb)
+)
   with ordinality as selected(name, ordinality)
+where selected.name in ('Barbing', 'Spa', 'Hair dressing')
 on conflict (business_id, id) do nothing;
 
 insert into public.services (
@@ -1221,6 +1381,7 @@ as $$
             'name', a.name,
             'price', a.price,
             'duration_minutes', a.duration_minutes,
+            'available_time_slots', a.available_time_slots,
             'is_active', a.is_active
           ) order by a.created_at)
           from public.service_addons a
@@ -1302,7 +1463,7 @@ begin
   insert into public.appointments (
     id, business_id, client_name, client_email, client_phone, client_notes,
     service_id, service_name, appointment_time, appointment_date, amount, status,
-    paystack_reference, deposit_paid_kobo, payment_status
+    payment_reference, deposit_paid_kobo, payment_status
   ) values (
     appointment_id,
     business_row.business_id,
@@ -1806,10 +1967,6 @@ returns table (
   email text,
   phone text,
   location text,
-  paystack_subaccount_code text,
-  settlement_bank text,
-  account_number text,
-  account_name text,
   fee_share_percent numeric,
   platform_fee_percent numeric,
   fee_bearer text,
@@ -1834,10 +1991,6 @@ begin
     b.email,
     b.phone,
     b.location,
-    b.paystack_subaccount_code,
-    b.settlement_bank,
-    b.account_number,
-    b.account_name,
     b.fee_share_percent,
     b.platform_fee_percent,
     b.fee_bearer,
@@ -1890,6 +2043,10 @@ begin
   if not found then
     raise exception 'Studio not found';
   end if;
+  if previous_settings.fee_bearer is distinct from p_fee_bearer
+    and previous_settings.paystack_subaccount_code is not null then
+    raise exception 'Processing-fee responsibility cannot change after the Paystack subaccount is created';
+  end if;
   if previous_settings.fee_share_percent is not distinct from p_fee_share_percent
     and previous_settings.platform_fee_percent is not distinct from p_platform_fee_percent
     and previous_settings.fee_bearer is not distinct from p_fee_bearer then
@@ -1933,10 +2090,95 @@ begin
 end;
 $$;
 
+create or replace function public.admin_update_studio_paystack_settlement(
+  p_business_id text,
+  p_paystack_subaccount_code text,
+  p_settlement_bank text,
+  p_account_number text,
+  p_account_name text
+)
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  previous_settings public.businesses%rowtype;
+  current_actor_email text;
+  normalized_subaccount_code text := nullif(trim(p_paystack_subaccount_code), '');
+  normalized_settlement_bank text := nullif(trim(p_settlement_bank), '');
+  normalized_account_number text := nullif(trim(p_account_number), '');
+  normalized_account_name text := nullif(trim(p_account_name), '');
+begin
+  if not public.admin_has_access(array['superadmin', 'finance', 'operations']) then
+    raise exception 'Not authorized' using errcode = '42501';
+  end if;
+
+  if normalized_subaccount_code is null
+    or normalized_subaccount_code !~ '^[A-Za-z0-9_]{3,80}$'
+    or normalized_settlement_bank is null
+    or char_length(normalized_settlement_bank) > 120
+    or normalized_account_number is null
+    or normalized_account_number !~ '^[0-9]{10}$'
+    or normalized_account_name is null
+    or char_length(normalized_account_name) > 120 then
+    raise exception 'Enter a valid Paystack subaccount code and settlement account details';
+  end if;
+
+  select b.* into previous_settings
+  from public.businesses b
+  where b.business_id = p_business_id
+  for update;
+  if not found then
+    raise exception 'Studio not found';
+  end if;
+
+  select u.email::text into current_actor_email
+  from auth.users u
+  where u.id = auth.uid();
+
+  update public.businesses
+  set
+    paystack_subaccount_code = normalized_subaccount_code,
+    settlement_bank = normalized_settlement_bank,
+    account_number = normalized_account_number,
+    account_name = normalized_account_name,
+    updated_at = now()
+  where business_id = p_business_id;
+
+  insert into public.platform_audit_logs (
+    event_type, actor_id, actor_email, entity_type, entity_id, summary, details
+  ) values (
+    'studio_paystack_settlement_updated',
+    auth.uid(),
+    coalesce(current_actor_email, 'Unknown admin'),
+    'business',
+    p_business_id,
+    'Updated Paystack settlement details for ' || previous_settings.business_name || '.',
+    jsonb_build_object(
+      'before', jsonb_build_object(
+        'paystack_subaccount_code', previous_settings.paystack_subaccount_code,
+        'settlement_bank', previous_settings.settlement_bank,
+        'account_number', previous_settings.account_number,
+        'account_name', previous_settings.account_name
+      ),
+      'after', jsonb_build_object(
+        'paystack_subaccount_code', normalized_subaccount_code,
+        'settlement_bank', normalized_settlement_bank,
+        'account_number', normalized_account_number,
+        'account_name', normalized_account_name
+      )
+    )
+  );
+end;
+$$;
+
 revoke all on function public.admin_list_studios() from public, anon;
 grant execute on function public.admin_list_studios() to authenticated;
 revoke all on function public.admin_update_studio_fees(text, numeric, numeric, text) from public, anon;
 grant execute on function public.admin_update_studio_fees(text, numeric, numeric, text) to authenticated;
+revoke all on function public.admin_update_studio_paystack_settlement(text, text, text, text, text) from public, anon;
+grant execute on function public.admin_update_studio_paystack_settlement(text, text, text, text, text) to authenticated;
 
 create index if not exists admin_notifications_created_at_idx
   on public.admin_notifications (created_at desc);
@@ -2026,7 +2268,7 @@ begin
         to_char(coalesce(new.deposit_paid_kobo, 0)::numeric / 100, 'FM999,999,999,990.00') ||
         ' was paid at ' || coalesce(business_name_value, 'a Booka business') || '.',
       new.business_id,
-      coalesce(new.paystack_reference, new.id)
+      coalesce(new.payment_reference, new.id)
     );
   end if;
   return new;
@@ -2059,9 +2301,7 @@ begin
   select
     (select count(*) from public.businesses)::bigint,
     (select count(*) from public.businesses b
-      where nullif(b.paystack_subaccount_code, '') is null
-        or nullif(b.settlement_bank, '') is null
-        or nullif(b.account_number, '') is null)::bigint,
+      where nullif(b.paystack_subaccount_code, '') is null)::bigint,
     count(a.id)::bigint,
     count(a.id) filter (where a.payment_status = 'paid')::bigint,
     coalesce(sum(a.deposit_paid_kobo) filter (where a.payment_status = 'paid'), 0)::bigint
@@ -2070,10 +2310,12 @@ begin
 end;
 $$;
 
+drop function if exists public.admin_list_bookings(integer);
+
 create or replace function public.admin_list_bookings(p_limit integer default 100)
 returns table (
   booking_id text,
-  paystack_reference text,
+  payment_reference text,
   business_name text,
   client_name text,
   amount integer,
@@ -2099,7 +2341,7 @@ begin
   return query
   select
     a.id,
-    a.paystack_reference,
+    a.payment_reference,
     b.business_name,
     a.client_name,
     a.amount,
@@ -2170,6 +2412,8 @@ alter table public.appointments
 create table if not exists public.platform_payout_records (
   id bigint generated always as identity primary key,
   business_id text not null references public.businesses(business_id) on delete cascade,
+  bachs_payout_id text,
+  bachs_reference text,
   paystack_transfer_code text,
   paystack_reference text,
   amount_kobo integer not null check (amount_kobo >= 0),
@@ -2184,11 +2428,20 @@ create table if not exists public.platform_payout_records (
   updated_at timestamptz not null default now()
 );
 
+alter table public.platform_payout_records
+  add column if not exists bachs_payout_id text,
+  add column if not exists bachs_reference text,
+  add column if not exists paystack_transfer_code text,
+  add column if not exists paystack_reference text;
+
 create index if not exists platform_payout_records_business_idx
   on public.platform_payout_records (business_id, initiated_at desc);
 create index if not exists platform_payout_records_status_idx
   on public.platform_payout_records (status, initiated_at desc);
-create unique index if not exists platform_payout_records_transfer_code_uidx
+create unique index if not exists platform_payout_records_bachs_payout_uidx
+  on public.platform_payout_records (bachs_payout_id)
+  where bachs_payout_id is not null;
+create unique index if not exists platform_payout_records_paystack_transfer_uidx
   on public.platform_payout_records (paystack_transfer_code)
   where paystack_transfer_code is not null;
 alter table public.platform_payout_records enable row level security;
@@ -2231,8 +2484,8 @@ begin
 
   return query
   select b.business_id, b.slug, b.business_name, b.owner_name, b.email, b.phone,
-    b.location, b.paystack_subaccount_code, b.settlement_bank, b.account_number,
-    b.account_name, b.fee_share_percent, b.platform_fee_percent, b.fee_bearer,
+    b.location, b.paystack_subaccount_code, b.settlement_bank, b.account_number, b.account_name,
+    b.fee_share_percent, b.platform_fee_percent, b.fee_bearer,
     b.lifecycle_status, b.suspension_reason, b.suspended_at, b.verification_status,
     b.verification_note, b.verified_at,
     coalesce(ap.appointment_count, 0)::bigint,
@@ -2338,7 +2591,7 @@ create or replace function public.admin_search_bookings(
   p_offset integer default 0
 )
 returns table (
-  booking_id text, paystack_reference text, business_id text, business_name text,
+  booking_id text, payment_reference text, business_id text, business_name text,
   client_name text, client_email text, client_phone text, amount integer,
   deposit_paid_kobo integer, payment_status text, payment_method text, payment_outcome text,
   payment_outcome_note text, booking_status text, appointment_date date,
@@ -2356,7 +2609,7 @@ begin
     raise exception 'Invalid booking page';
   end if;
   return query
-  select a.id, a.paystack_reference, b.business_id, b.business_name, a.client_name,
+  select a.id, a.payment_reference, b.business_id, b.business_name, a.client_name,
     a.client_email, a.client_phone, a.amount, a.deposit_paid_kobo, a.payment_status,
     a.payment_method, a.payment_outcome, a.payment_outcome_note, a.status, a.appointment_date, a.created_at,
     count(*) over()::bigint
@@ -2365,7 +2618,7 @@ begin
     and (p_outcome = 'all' or a.payment_outcome = p_outcome)
     and (nullif(btrim(p_search), '') is null or
       a.id ilike '%' || btrim(p_search) || '%' or
-      coalesce(a.paystack_reference,'') ilike '%' || btrim(p_search) || '%' or
+      coalesce(a.payment_reference,'') ilike '%' || btrim(p_search) || '%' or
       b.business_name ilike '%' || btrim(p_search) || '%' or
       a.client_name ilike '%' || btrim(p_search) || '%' or
       coalesce(a.client_email,'') ilike '%' || btrim(p_search) || '%' or
@@ -2458,11 +2711,14 @@ begin
 end;
 $$;
 
+drop function if exists public.admin_list_payouts(text);
+
 create or replace function public.admin_list_payouts(p_status text default 'all')
 returns table (
-  payout_id bigint, business_id text, business_name text, paystack_transfer_code text,
-  paystack_reference text, amount_kobo integer, status text, failure_reason text,
-  initiated_at timestamptz, completed_at timestamptz
+  payout_id bigint, business_id text, business_name text,
+  paystack_transfer_code text, paystack_reference text,
+  amount_kobo integer, status text, failure_reason text, initiated_at timestamptz,
+  completed_at timestamptz
 )
 language plpgsql
 security definer
@@ -2473,8 +2729,9 @@ begin
     raise exception 'Not authorized' using errcode = '42501';
   end if;
   return query
-  select p.id, p.business_id, b.business_name, p.paystack_transfer_code, p.paystack_reference,
-    p.amount_kobo, p.status, p.failure_reason, p.initiated_at, p.completed_at
+  select p.id, p.business_id, b.business_name,
+    p.paystack_transfer_code, p.paystack_reference, p.amount_kobo, p.status, p.failure_reason,
+    p.initiated_at, p.completed_at
   from public.platform_payout_records p join public.businesses b on b.business_id = p.business_id
   where p_status = 'all' or p.status = p_status
   order by p.initiated_at desc;
@@ -2541,7 +2798,9 @@ grant execute on function public.admin_update_payout(bigint, text, text) to auth
 create table if not exists public.platform_refund_records (
   id bigint generated always as identity primary key,
   booking_id text not null,
-  paystack_reference text not null,
+  payment_reference text not null,
+  bachs_refund_id text,
+  bachs_reference text,
   paystack_refund_reference text,
   amount_kobo integer not null check (amount_kobo >= 0),
   status text not null default 'pending'
@@ -2553,7 +2812,19 @@ create table if not exists public.platform_refund_records (
   updated_at timestamptz not null default now()
 );
 
-create unique index if not exists platform_refund_records_paystack_ref_idx
+alter table public.platform_refund_records
+  add column if not exists payment_reference text,
+  add column if not exists bachs_refund_id text,
+  add column if not exists bachs_reference text,
+  add column if not exists paystack_refund_reference text;
+
+create unique index if not exists platform_refund_records_bachs_refund_uidx
+  on public.platform_refund_records (bachs_refund_id)
+  where bachs_refund_id is not null;
+create unique index if not exists platform_refund_records_bachs_reference_uidx
+  on public.platform_refund_records (bachs_reference)
+  where bachs_reference is not null;
+create unique index if not exists platform_refund_records_paystack_refund_uidx
   on public.platform_refund_records (paystack_refund_reference)
   where paystack_refund_reference is not null;
 create index if not exists platform_refund_records_booking_idx
@@ -2571,12 +2842,14 @@ alter table public.platform_webhook_events enable row level security;
 revoke all on public.platform_webhook_events from public, anon, authenticated;
 grant all on public.platform_webhook_events to service_role;
 
+drop function if exists public.admin_get_refund_booking(text);
+
 create or replace function public.admin_get_refund_booking(p_booking_id text)
 returns table (
   booking_id text,
   business_id text,
   business_name text,
-  paystack_reference text,
+  payment_reference text,
   amount_kobo integer,
   payment_status text,
   payment_outcome text
@@ -2591,18 +2864,21 @@ begin
   end if;
 
   return query
-  select a.id, b.business_id, b.business_name, a.paystack_reference,
+  select a.id, b.business_id, b.business_name, a.payment_reference,
     a.deposit_paid_kobo, a.payment_status, a.payment_outcome
   from public.appointments a
   join public.businesses b on b.business_id = a.business_id
   where a.id = p_booking_id
     and a.payment_status = 'paid'
-    and nullif(a.paystack_reference, '') is not null;
+    and nullif(a.payment_reference, '') is not null;
 end;
 $$;
 
 revoke all on function public.admin_get_refund_booking(text) from public, anon;
 grant execute on function public.admin_get_refund_booking(text) to authenticated;
+
+drop function if exists public.admin_prepare_refund(text, integer);
+drop function if exists public.admin_prepare_refund(text, integer, text);
 
 create or replace function public.admin_prepare_refund(
   p_booking_id text,
@@ -2610,8 +2886,9 @@ create or replace function public.admin_prepare_refund(
 )
 returns table (
   refund_id bigint,
-  paystack_reference text,
-  amount_kobo integer
+  payment_reference text,
+  amount_kobo integer,
+  paystack_reference text
 )
 language plpgsql
 security definer
@@ -2633,10 +2910,9 @@ begin
   select a.* into booking_row
   from public.appointments a
   where a.id = p_booking_id and a.payment_status = 'paid'
-    and nullif(a.paystack_reference, '') is not null
+    and nullif(a.payment_reference, '') is not null
   for update;
-  if not found then raise exception 'Paid Paystack booking not found'; end if;
-
+  if not found then raise exception 'Paid booking not found'; end if;
   select coalesce(sum(r.amount_kobo), 0)::bigint into already_reserved
   from public.platform_refund_records r
   where r.booking_id = p_booking_id
@@ -2649,12 +2925,13 @@ begin
   end if;
 
   insert into public.platform_refund_records (
-    booking_id, paystack_reference, amount_kobo, status, requested_by
+    booking_id, payment_reference, amount_kobo, status, requested_by
   ) values (
-    p_booking_id, booking_row.paystack_reference, requested_amount, 'pending', auth.uid()
+    p_booking_id, booking_row.payment_reference, requested_amount, 'pending', auth.uid()
   ) returning id into created_refund_id;
 
-  return query select created_refund_id, booking_row.paystack_reference, requested_amount;
+  return query select created_refund_id, booking_row.payment_reference, requested_amount,
+    booking_row.payment_reference;
 end;
 $$;
 revoke all on function public.admin_prepare_refund(text, integer) from public, anon;
@@ -3399,3 +3676,50 @@ revoke all on function public.owner_list_support_tickets() from public, anon;
 grant execute on function public.owner_list_support_tickets() to authenticated;
 revoke all on function public.owner_create_support_ticket(text, text, text, text) from public, anon;
 grant execute on function public.owner_create_support_ticket(text, text, text, text) to authenticated;
+
+do $$
+begin
+  if exists (
+    select 1 from information_schema.columns
+    where table_schema = 'public' and table_name = 'appointments'
+      and column_name = 'paystack_reference'
+  ) then
+    execute 'update public.appointments
+      set payment_reference = paystack_reference
+      where payment_reference is null and paystack_reference is not null';
+  end if;
+  if exists (
+    select 1 from information_schema.columns
+    where table_schema = 'public' and table_name = 'appointments'
+      and column_name = 'balance_paystack_reference'
+  ) then
+    execute 'update public.appointments
+      set balance_payment_reference = balance_paystack_reference
+      where balance_payment_reference is null and balance_paystack_reference is not null';
+  end if;
+  if exists (
+    select 1 from information_schema.columns
+    where table_schema = 'public' and table_name = 'platform_refund_records'
+      and column_name = 'paystack_reference'
+  ) then
+    execute 'update public.platform_refund_records
+      set payment_reference = paystack_reference
+      where payment_reference is null and paystack_reference is not null';
+  end if;
+
+  if exists (
+    select 1 from public.platform_refund_records
+    where payment_reference is null
+  ) then
+    raise exception 'Could not migrate all refund payment references; no legacy fields were removed.';
+  end if;
+end;
+$$;
+
+alter table public.platform_refund_records
+  alter column payment_reference set not null;
+
+drop index if exists public.appointments_paystack_reference_uidx;
+drop index if exists public.appointments_balance_paystack_reference_uidx;
+drop index if exists public.platform_payout_records_transfer_code_uidx;
+drop index if exists public.platform_refund_records_paystack_ref_idx;

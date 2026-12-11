@@ -99,8 +99,8 @@ export function PaymentsPanel({
           appointment.clientEmail ?? '',
           appointment.clientPhone ?? '',
           appointment.serviceName,
-          appointment.paystackReference ?? '',
-          appointment.balancePaystackReference ?? '',
+          appointment.paymentReference ?? '',
+          appointment.balancePaymentReference ?? '',
           appointment.id,
         ].some((value) => value.toLowerCase().includes(query))
         const recordedAt = appointment.createdAt ? new Date(appointment.createdAt) : null
@@ -132,12 +132,12 @@ export function PaymentsPanel({
         appointment.payment_status === 'paid' ? 'Paid deposit' : 'Awaiting payment',
         formatPaymentMethod(appointment.paymentMethod),
         (appointment.deposit_paid_kobo / 100).toFixed(2),
-        appointment.paystackReference ?? '',
+        appointment.paymentReference ?? '',
         appointment.balancePaymentStatus ?? 'unpaid',
         formatPaymentMethod(appointment.balancePaymentMethod),
         ((appointment.balancePaidKobo ?? 0) / 100).toFixed(2),
         (balanceDueKobo(appointment) / 100).toFixed(2),
-        appointment.balancePaystackReference ?? '',
+        appointment.balancePaymentReference ?? '',
       ]),
     ]
     const csv = rows.map((row) => row.map(escapeCsvCell).join(',')).join('\r\n')
@@ -377,11 +377,11 @@ export function PaymentsPanel({
                         <td className="px-6 py-4">
                           <div className="max-w-[200px] space-y-1">
                             <p className="truncate font-mono text-xs text-[#756f69]">
-                              {appointment.paystackReference || '—'}
+                              {appointment.paymentReference || '—'}
                             </p>
-                            {appointment.balancePaystackReference && (
+                            {appointment.balancePaymentReference && (
                               <p className="truncate font-mono text-[10px] text-[#8c847c]">
-                                Balance: {appointment.balancePaystackReference}
+                                Balance: {appointment.balancePaymentReference}
                               </p>
                             )}
                           </div>
@@ -439,10 +439,10 @@ export function PaymentsPanel({
                       <div className="text-xs text-[#8c847c]">
                         <p>{appointment.date} · {appointment.time}</p>
                         <p className="mt-1">Deposit method: {isPaid ? formatPaymentMethod(appointment.paymentMethod) : '—'}</p>
-                        <p className="mt-1 max-w-[220px] truncate font-mono">{appointment.paystackReference || 'No deposit reference'}</p>
-                        {appointment.balancePaystackReference && (
+                        <p className="mt-1 max-w-[220px] truncate font-mono">{appointment.paymentReference || 'No deposit reference'}</p>
+                        {appointment.balancePaymentReference && (
                           <p className="mt-1 max-w-[220px] truncate font-mono">
-                            Balance ref: {appointment.balancePaystackReference}
+                            Balance ref: {appointment.balancePaymentReference}
                           </p>
                         )}
                       </div>

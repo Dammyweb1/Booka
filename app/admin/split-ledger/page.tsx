@@ -10,7 +10,7 @@ import { createAdminSupabaseClient as createSupabaseClient } from '@/lib/supabas
 
 interface BookingRecord {
   booking_id: string
-  paystack_reference: string | null
+  payment_reference: string | null
   business_id: string
   business_name: string
   client_name: string
@@ -100,7 +100,7 @@ export default function AdminSplitLedgerPage() {
       if (!query) return true
 
       return [
-        booking.paystack_reference,
+        booking.payment_reference,
         booking.booking_id,
         booking.business_name,
         booking.client_name,
@@ -139,7 +139,7 @@ export default function AdminSplitLedgerPage() {
       ))
     const columns = ['Reference', 'Studio', 'Client', 'Booking date', 'Booking value (NGN)', 'Deposit paid (NGN)', 'Payment status', 'Payment method']
     const rows = exportRows.map((booking) => [
-      booking.paystack_reference || booking.booking_id,
+      booking.payment_reference || booking.booking_id,
       booking.business_name,
       booking.client_name,
       booking.appointment_date,
@@ -325,7 +325,7 @@ export default function AdminSplitLedgerPage() {
                 <tbody className="divide-y divide-[#f5f1ea]">
                   {filteredBookings.map((booking) => (
                     <tr key={booking.booking_id} className="hover:bg-[#faf8f5]">
-                      <td className="py-4 font-mono font-medium">{booking.paystack_reference || booking.booking_id}</td>
+                      <td className="py-4 font-mono font-medium">{booking.payment_reference || booking.booking_id}</td>
                       <td className="py-4">
                         <p className="font-semibold">{booking.business_name}</p>
                         <p className="mt-0.5 text-[11px] text-[#756f69]">{booking.client_name}</p>
@@ -379,7 +379,7 @@ export default function AdminSplitLedgerPage() {
                       {booking.payment_status === 'paid' ? 'Paid' : 'Unpaid'}
                     </span>
                   </div>
-                  <p className="break-all font-mono text-[11px] text-[#756f69]">{booking.paystack_reference || booking.booking_id}</p>
+                  <p className="break-all font-mono text-[11px] text-[#756f69]">{booking.payment_reference || booking.booking_id}</p>
                   <div className="flex justify-between gap-3 text-xs">
                     <span className="text-[#756f69]">Booking {formatNaira(Number(booking.amount))}</span>
                     <span className="font-mono font-medium">
@@ -421,7 +421,7 @@ export default function AdminSplitLedgerPage() {
 
       <footer className="mt-8 flex items-center gap-2 border-t border-[#ded8cf]/60 pt-5 text-xs text-[#8c847c]">
         <HelpCircle className="size-3.5" />
-        <span>Paystack verifies payments before they appear as paid.</span>
+        <span>Paystack webhooks verify payments before they appear as paid.</span>
       </footer>
     </div>
   )

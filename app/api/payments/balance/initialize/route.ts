@@ -1,4 +1,5 @@
 import { createClient } from '@supabase/supabase-js'
+import { getPaystackCheckoutUrl, paystackRequest } from '@/lib/paystack'
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null
@@ -26,8 +27,8 @@ export async function POST(request: Request) {
   if (!paystackSecret || !supabaseUrl || !publishableKey || !serviceRoleKey) {
     return Response.json({ error: 'Balance payment processing is not configured.' }, { status: 503 })
   }
-  if (!paystackSecret.startsWith('sk_test_')) {
-    return Response.json({ error: 'Only Paystack sandbox balance payments are enabled.' }, { status: 503 })
+  if (!/^sk_(test|live)_[A-Za-z0-9]+$/.test(paystackSecret)) {
+    return Response.json({ error: 'Paystack secret key is misconfigured.' }, { status: 503 })
   }
 
   const ownerClient = createClient(supabaseUrl, publishableKey, {
@@ -42,12 +43,15 @@ export async function POST(request: Request) {
   const newReference = `booka_balance_${crypto.randomUUID()}`
   const { data: preparedData, error: prepareError } = await ownerClient.rpc(
     'owner_prepare_booking_balance_payment',
-    { p_booking_id: body.bookingId, p_new_reference: newReference }
+    {
+      p_booking_id: body.bookingId,
+      p_new_reference: newReference,
+    }
   )
   if (prepareError) {
     const status = prepareError.code === '42501'
       ? 403
-      : prepareError.message.includes('Paystack settlement account')
+      : prepareError.message.includes('Paystack settlement')
         ? 409
         : 400
     return Response.json({ error: prepareError.message }, { status })
@@ -60,21 +64,25 @@ export async function POST(request: Request) {
   const reference = preparedData.reference
   const email = preparedData.client_email
   const slug = preparedData.slug
-  const subaccount = preparedData.subaccount
+  const subaccountCode = preparedData.paystack_subaccount_code
   const amount = preparedData.balance_due_kobo
   const platformFeePercent = Number(preparedData.platform_fee_percent)
   const feeBearer = preparedData.fee_bearer
 
   if (typeof paymentUrl === 'string' && paymentUrl.length > 0) {
-    return Response.json({ authorizationUrl: paymentUrl, reference })
+    try {
+      return Response.json({ authorizationUrl: getPaystackCheckoutUrl(paymentUrl), reference })
+    } catch {
+      console.warn('Replacing a legacy non-Paystack balance payment link.')
+    }
   }
   if (
     typeof reference !== 'string' ||
     typeof email !== 'string' ||
     !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ||
     typeof slug !== 'string' ||
-    typeof subaccount !== 'string' ||
-    !subaccount.trim() ||
+    typeof subaccountCode !== 'string' ||
+    !subaccountCode.trim() ||
     typeof amount !== 'number' ||
     !Number.isSafeInteger(amount) ||
     amount <= 0 ||
@@ -87,64 +95,58 @@ export async function POST(request: Request) {
   }
 
   const siteUrl = (process.env.NEXT_PUBLIC_SITE_URL || new URL(request.url).origin).replace(/\/+$/, '')
-  const transactionCharge = Math.round(amount * platformFeePercent / 100)
-  let paystackResponse: Response
+  const successUrl = new URL(`/${encodeURIComponent(slug)}`, siteUrl)
+  successUrl.searchParams.set('balance_reference', reference)
+  if (['localhost', '127.0.0.1', '::1'].includes(new URL(siteUrl).hostname)) {
+    return Response.json(
+      { error: 'Paystack checkout requires a publicly reachable site URL. Configure NEXT_PUBLIC_SITE_URL or use a public development tunnel.' },
+      { status: 503 }
+    )
+  }
+
+  let result: unknown
   try {
-    paystackResponse = await fetch('https://api.paystack.co/transaction/initialize', {
+    result = await paystackRequest('/transaction/initialize', {
       method: 'POST',
-      headers: {
-        Authorization: `Bearer ${paystackSecret}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
+      body: {
         email,
         amount,
         currency: 'NGN',
         reference,
-        subaccount,
-        ...(transactionCharge > 0 ? { transaction_charge: transactionCharge } : {}),
+        subaccount: subaccountCode,
+        ...(platformFeePercent > 0
+          ? { transaction_charge: Math.round(amount * platformFeePercent / 100) }
+          : {}),
         bearer: feeBearer,
-        callback_url: `${siteUrl}/${encodeURIComponent(slug)}?balance_reference=${encodeURIComponent(reference)}`,
+        callback_url: successUrl.toString(),
         metadata: {
           booka_balance: {
             booking_id: body.bookingId,
             balance_due_kobo: amount,
           },
         },
-      }),
-      cache: 'no-store',
-      signal: AbortSignal.timeout(15000),
+      },
     })
-  } catch {
-    return Response.json({ error: 'Could not connect to Paystack. Please try again.' }, { status: 502 })
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Could not initialize Paystack checkout.'
+    return Response.json(
+      { error: message },
+      { status: 502 }
+    )
   }
-
-  let result: unknown
+  if (!isRecord(result) || result.status !== true || !isRecord(result.data)) {
+    return Response.json({ error: 'Paystack returned an invalid checkout response.' }, { status: 502 })
+  }
+  let authorizationUrl: string
   try {
-    result = await paystackResponse.json()
-  } catch {
-    return Response.json({ error: 'Paystack returned an invalid response.' }, { status: 502 })
+    authorizationUrl = getPaystackCheckoutUrl(result.data.authorization_url)
+  } catch (error) {
+    return Response.json({
+      error: error instanceof Error ? error.message : 'Paystack returned an invalid payment link.',
+    }, { status: 502 })
   }
-  if (
-    !paystackResponse.ok ||
-    !isRecord(result) ||
-    result.status !== true ||
-    !isRecord(result.data) ||
-    typeof result.data.authorization_url !== 'string'
-  ) {
-    const message = isRecord(result) && typeof result.message === 'string'
-      ? result.message
-      : 'Could not initialize the balance payment.'
-    return Response.json({ error: message }, { status: 502 })
-  }
-  let authorizationUrl: URL
-  try {
-    authorizationUrl = new URL(result.data.authorization_url)
-  } catch {
-    return Response.json({ error: 'Paystack returned an invalid payment link.' }, { status: 502 })
-  }
-  if (authorizationUrl.protocol !== 'https:' || authorizationUrl.hostname !== 'checkout.paystack.com') {
-    return Response.json({ error: 'Paystack returned an unsupported payment link.' }, { status: 502 })
+  if (result.data.reference !== reference) {
+    return Response.json({ error: 'Paystack returned a mismatched payment reference.' }, { status: 502 })
   }
 
   const adminClient = createClient(supabaseUrl, serviceRoleKey, {
@@ -154,7 +156,7 @@ export async function POST(request: Request) {
     .from('appointments')
     .update({ balance_payment_url: authorizationUrl.toString() })
     .eq('id', body.bookingId)
-    .eq('balance_paystack_reference', reference)
+    .eq('balance_payment_reference', reference)
     .eq('balance_payment_status', 'pending')
     .select('id')
     .maybeSingle()
@@ -168,5 +170,5 @@ export async function POST(request: Request) {
     return Response.json({ error: 'The booking balance changed before the payment link could be saved.' }, { status: 409 })
   }
 
-  return Response.json({ authorizationUrl: authorizationUrl.toString(), reference })
+  return Response.json({ authorizationUrl, reference })
 }

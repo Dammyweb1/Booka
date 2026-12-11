@@ -54,13 +54,14 @@ import {
   deleteService,
   loadBusinessWorkspace,
   markNotificationAsRead,
+  saveBusinessLogo,
   saveAppointments,
   saveBusinessSettings,
   saveNotifications,
   saveServices,
   setServiceActive,
 } from '@/lib/supabase-data'
-import { Appointment, Client, NotificationItem, BusinessSettings, Service } from '@/types'
+import { Appointment, BusinessServiceCategory, Client, NotificationItem, BusinessSettings, Service } from '@/types'
 import { playBeepSound, unlockBeepSound } from '@/lib/sound'
 import { cn } from '@/lib/utils'
 
@@ -159,6 +160,24 @@ export default function DashboardPage() {
           return
         }
         if (!active) return
+        let pendingLogoError: string | null = null
+        const metadataBusinessId = user.user_metadata.business_id
+        if (typeof metadataBusinessId === 'string' && metadataBusinessId) {
+          const pendingLogoKey = `booka:pending-logo:${metadataBusinessId}`
+          try {
+            const pendingLogo = window.localStorage.getItem(pendingLogoKey)
+            if (pendingLogo) {
+              if (!pendingLogo.startsWith('data:image/') || pendingLogo.length > 140_000) {
+                throw new Error('The saved onboarding logo is invalid. Upload it again from Dashboard → Settings.')
+              }
+              await saveBusinessLogo(user.id, pendingLogo)
+              window.localStorage.removeItem(pendingLogoKey)
+            }
+          } catch (error) {
+            console.error('Could not save the onboarding logo:', error)
+            pendingLogoError = error instanceof Error ? error.message : 'Could not save your onboarding logo.'
+          }
+        }
         try {
           if (
             window.sessionStorage.getItem('booka:pending-welcome-user') === user.id &&
@@ -179,6 +198,7 @@ export default function DashboardPage() {
         }
         setAuthUserId(user.id)
         await loadWorkspace(user.id)
+        if (pendingLogoError) setPageError(`Your onboarding logo could not be saved: ${pendingLogoError}`)
       } catch (error) {
         if (active) setPageError(error instanceof Error ? error.message : 'Could not authenticate with Supabase.')
       } finally {
@@ -466,8 +486,9 @@ export default function DashboardPage() {
 
   // Appointment filters & search
   const [aptSearch, setAptSearch] = useState('')
-  const [aptFilter, setAptFilter] = useState<'All' | 'Paid' | 'Confirmed' | 'Pending' | 'Archived' | 'Rejected'>('All')
+  const [aptFilter, setAptFilter] = useState<'All' | 'Paid' | 'Confirmed' | 'Pending' | 'Archived' | 'Rejected' | 'Cancelled'>('All')
   const [aptFilterMenuOpen, setAptFilterMenuOpen] = useState(false)
+  const [revenueRange, setRevenueRange] = useState<7 | 30 | 90>(30)
 
   // Client search
   const [clientSearch, setClientSearch] = useState('')
@@ -487,9 +508,25 @@ export default function DashboardPage() {
   const handleAddService = (e: React.FormEvent) => {
     e.preventDefault()
     const name = newSvcName.trim()
+    const existingService = services.find((item) => item.id === editingServiceId)
     if (!name) {
       setPageError('Enter a category name.')
       return
+    }
+    if (newSvcCategory === 'general' && !existingService) {
+      setPageError('Only Barbing, Spa, and Hair dressing categories can be added.')
+      return
+    }
+    if (!existingService) {
+      const expectedName = newSvcCategory === 'barbing'
+        ? 'Barbing'
+        : newSvcCategory === 'spa'
+          ? 'Spa'
+          : 'Hair dressing'
+      if (name.toLowerCase().replace(/[^a-z]/g, '') !== expectedName.toLowerCase().replace(/[^a-z]/g, '')) {
+        setPageError('Only the Barbing, Spa, and Hair dressing categories can be added.')
+        return
+      }
     }
 
     const categoryThemes: Record<Service['category'], { color: string; iconColor: string }> = {
@@ -501,7 +538,6 @@ export default function DashboardPage() {
 
     const theme = categoryThemes[newSvcCategory]
 
-    const existingService = services.find((item) => item.id === editingServiceId)
     const service: Service = {
       id: editingServiceId ?? `srv-${Date.now()}`,
       name,
@@ -546,7 +582,7 @@ export default function DashboardPage() {
     setShowAddServiceModal(true)
   }
 
-  const handleStartAddingService = (category: Service['category'] = 'hair', suggestedName = '') => {
+  const handleStartAddingService = (category: BusinessServiceCategory = 'hair', suggestedName = '') => {
     setEditingServiceId(null)
     setNewSvcName(suggestedName)
     setNewSvcDetail('')
@@ -640,12 +676,12 @@ export default function DashboardPage() {
   // Navigation tabs
   const navigation = [
     { label: 'Overview' as const, icon: LayoutDashboard },
-    { label: 'Appointments' as const, icon: CalendarDays },
-    { label: 'Services' as const, icon: Layers },
-    { label: 'Payments' as const, icon: CreditCard },
     { label: 'Clients' as const, icon: Users },
-    { label: 'Insights' as const, icon: BarChart3 },
+    { label: 'Services' as const, icon: Layers },
+    { label: 'Appointments' as const, icon: CalendarDays },
+    { label: 'Payments' as const, icon: CreditCard },
     { label: 'Support' as const, icon: LifeBuoy },
+    { label: 'Insights' as const, icon: BarChart3 },
     { label: 'Settings' as const, icon: Settings },
   ]
 
@@ -659,12 +695,6 @@ export default function DashboardPage() {
     if (error) setPageError(error.message)
     else router.replace('/login')
   }
-
-  const serviceMix = [
-    { label: 'Barbing', value: '42%', color: 'bg-[#d46b4f]' },
-    { label: 'Spa treatments', value: '31%', color: 'bg-[#e89b80]' },
-    { label: 'Hair dressing', value: '27%', color: 'bg-[#f2c6b5]' },
-  ]
 
   // Filtered Appointments
   const filteredAppointments = appointments.filter((apt) => {
@@ -743,13 +773,70 @@ export default function DashboardPage() {
   }
 
   // Calculate live dynamic totals
+  const revenueRangeStart = new Date()
+  revenueRangeStart.setHours(0, 0, 0, 0)
+  revenueRangeStart.setDate(revenueRangeStart.getDate() - revenueRange + 1)
+
+  const revenueAppointments = appointments.filter((appointment) => {
+    if (appointment.status === 'Rejected' || appointment.status === 'Archived' || appointment.status === 'Cancelled') return false
+
+    let activityDate: Date | null = null
+    if (appointment.createdAt) {
+      const parsedCreatedAt = new Date(appointment.createdAt)
+      if (!Number.isNaN(parsedCreatedAt.getTime())) {
+        activityDate = new Date(
+          parsedCreatedAt.getFullYear(),
+          parsedCreatedAt.getMonth(),
+          parsedCreatedAt.getDate()
+        )
+      }
+    }
+    if (!activityDate && appointment.date) {
+      if (appointment.date === 'Today') {
+        activityDate = new Date()
+        activityDate.setHours(0, 0, 0, 0)
+      } else {
+        const parsedDate = new Date(appointment.date)
+        if (!Number.isNaN(parsedDate.getTime())) {
+          activityDate = new Date(
+            parsedDate.getFullYear(),
+            parsedDate.getMonth(),
+            parsedDate.getDate()
+          )
+        }
+      }
+    }
+
+    const today = new Date()
+    today.setHours(0, 0, 0, 0)
+    return activityDate !== null && activityDate >= revenueRangeStart && activityDate <= today
+  })
+
+  const revenueForRange = revenueAppointments.reduce((sum, appointment) => sum + appointment.amount, 0)
+  const revenueByService = new Map<string, number>()
+  revenueAppointments.forEach((appointment) => {
+    const serviceName = appointment.serviceName.trim() || 'Other services'
+    revenueByService.set(serviceName, (revenueByService.get(serviceName) ?? 0) + appointment.amount)
+  })
+  const revenueMix = [...revenueByService.entries()]
+    .sort((first, second) => second[1] - first[1])
+    .slice(0, 3)
+    .map(([label, amount], index) => ({
+      label,
+      amount,
+      value: revenueForRange > 0 ? `${Math.round((amount / revenueForRange) * 100)}%` : '0%',
+      color: ['bg-[#d46b4f]', 'bg-[#e89b80]', 'bg-[#f2c6b5]'][index],
+    }))
+
   const totalRevenue = appointments
-    .filter((a) => a.status !== 'Rejected' && a.status !== 'Archived')
+    .filter((a) => a.status !== 'Rejected' && a.status !== 'Archived' && a.status !== 'Cancelled')
     .reduce((sum, a) => sum + a.amount, 0)
   const returningClientsPercent = clients.length
     ? Math.round((clients.filter((client) => client.totalBookings > 1).length / clients.length) * 100)
     : 0
-  const bookableAppointments = appointments.filter((appointment) => appointment.status !== 'Rejected')
+  const bookableAppointments = appointments.filter((appointment) =>
+    appointment.status !== 'Rejected' && appointment.status !== 'Cancelled'
+  )
   const serviceBookingCounts = new Map<string, number>()
   bookableAppointments.forEach((appointment) => {
     const serviceName = appointment.serviceName.trim()
@@ -773,7 +860,8 @@ export default function DashboardPage() {
   const todayAppointments = appointments.filter((appointment) =>
     appointment.date === todayBusinessDate &&
     appointment.status !== 'Rejected' &&
-    appointment.status !== 'Archived'
+    appointment.status !== 'Archived' &&
+    appointment.status !== 'Cancelled'
   )
   const paidBookingsToday = todayAppointments.filter((appointment) => appointment.payment_status === 'paid').length
   const pendingBookingsToday = todayAppointments.filter((appointment) => appointment.status === 'Pending').length
@@ -880,37 +968,41 @@ export default function DashboardPage() {
                 </p>
                 <div className="mt-3 flex flex-col gap-1">
                   {navigation.map(({ label, icon: Icon }) => (
-                    <button
-                      key={label}
-                      type="button"
-                      onClick={() => openMobileTab(label)}
-                      className={cn(
-                        'flex items-center justify-between rounded-r-xl border-l-2 border-transparent px-3 py-3 text-[13px] transition-colors',
-                        activeTab === label
-                          ? 'border-[#d46b4f] font-semibold text-white'
-                          : 'text-white/65 hover:text-white'
-                      )}
-                    >
-                      <span className="flex items-center gap-3 text-[13px]">
-                        <Icon size={17} />
-                        {label}
-                      </span>
-                      {label === 'Appointments' && (
-                        <span className="rounded-full bg-[#d46b4f] px-2 py-0.5 text-[10px] font-semibold text-white">
-                          {appointments.length}
+                    <div key={label}>
+                      <button
+                        type="button"
+                        onClick={() => openMobileTab(label)}
+                        className={cn(
+                          'flex w-full items-center justify-between rounded-r-xl border-l-2 border-transparent px-3 py-3 text-[13px] transition-colors',
+                          activeTab === label
+                            ? 'border-[#d46b4f] font-semibold text-white'
+                            : 'text-white/65 hover:text-white'
+                        )}
+                      >
+                        <span className="flex items-center gap-3 text-[13px]">
+                          <Icon size={17} />
+                          {label === 'Appointments' ? 'Appointment' : label}
                         </span>
+                        {label === 'Appointments' && (
+                          <span className="rounded-full bg-[#d46b4f] px-2 py-0.5 text-[10px] font-semibold text-white">
+                            {appointments.length}
+                          </span>
+                        )}
+                        {label === 'Services' && (
+                          <span className="rounded-full bg-white/10 px-2 py-0.5 text-[10px] font-semibold text-white">
+                            {publishedBookableItems}
+                          </span>
+                        )}
+                        {label === 'Payments' && (
+                          <span className="rounded-full bg-white/10 px-2 py-0.5 text-[10px] font-semibold text-white">
+                            {appointments.filter((appointment) => appointment.payment_status === 'paid').length}
+                          </span>
+                        )}
+                      </button>
+                      {['Overview', 'Appointments'].includes(label) && (
+                        <div aria-hidden="true" className="mx-3 my-1 block h-[1px] bg-white/20" />
                       )}
-                      {label === 'Services' && (
-                        <span className="rounded-full bg-white/10 px-2 py-0.5 text-[10px] font-semibold text-white">
-                          {publishedBookableItems}
-                        </span>
-                      )}
-                      {label === 'Payments' && (
-                        <span className="rounded-full bg-white/10 px-2 py-0.5 text-[10px] font-semibold text-white">
-                          {appointments.filter((appointment) => appointment.payment_status === 'paid').length}
-                        </span>
-                      )}
-                    </button>
+                    </div>
                   ))}
                 </div>
               </nav>
@@ -957,37 +1049,41 @@ export default function DashboardPage() {
             </p>
             <div className="mt-3 flex flex-col gap-1">
               {navigation.map(({ label, icon: Icon }) => (
-                <button
-                  key={label}
-                  type="button"
-                  onClick={() => setActiveTab(label)}
-                  className={cn(
-                    'flex items-center justify-between rounded-r-xl border-l-2 border-transparent px-3 py-3 text-[13px] transition-colors',
-                    activeTab === label
-                      ? 'border-[#d46b4f] font-semibold text-white'
-                      : 'text-white/55 hover:text-white'
-                  )}
-                >
-                  <span className="flex items-center gap-3 text-[13px]">
-                    <Icon size={17} />
-                    {label}
-                  </span>
-                  {label === 'Appointments' && (
-                    <span className="rounded-full bg-[#d46b4f] px-2 py-0.5 text-[10px] font-semibold text-white">
-                      {appointments.length}
+                <div key={label}>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab(label)}
+                    className={cn(
+                      'flex w-full items-center justify-between rounded-r-xl border-l-2 border-transparent px-3 py-3 text-[13px] transition-colors',
+                      activeTab === label
+                        ? 'border-[#d46b4f] font-semibold text-white'
+                        : 'text-white/55 hover:text-white'
+                    )}
+                  >
+                    <span className="flex items-center gap-3 text-[13px]">
+                      <Icon size={17} />
+                      {label === 'Appointments' ? 'Appointment' : label}
                     </span>
+                    {label === 'Appointments' && (
+                      <span className="rounded-full bg-[#d46b4f] px-2 py-0.5 text-[10px] font-semibold text-white">
+                        {appointments.length}
+                      </span>
+                    )}
+                    {label === 'Services' && (
+                      <span className="rounded-full bg-white/10 px-2 py-0.5 text-[10px] font-semibold text-white">
+                        {publishedBookableItems}
+                      </span>
+                    )}
+                    {label === 'Payments' && (
+                      <span className="rounded-full bg-white/10 px-2 py-0.5 text-[10px] font-semibold text-white">
+                        {appointments.filter((appointment) => appointment.payment_status === 'paid').length}
+                      </span>
+                    )}
+                  </button>
+                  {['Overview', 'Appointments'].includes(label) && (
+                    <div aria-hidden="true" className="mx-3 my-1 block h-[1px] bg-white/20" />
                   )}
-                  {label === 'Services' && (
-                    <span className="rounded-full bg-white/10 px-2 py-0.5 text-[10px] font-semibold text-white">
-                      {publishedBookableItems}
-                    </span>
-                  )}
-                  {label === 'Payments' && (
-                    <span className="rounded-full bg-white/10 px-2 py-0.5 text-[10px] font-semibold text-white">
-                      {appointments.filter((appointment) => appointment.payment_status === 'paid').length}
-                    </span>
-                  )}
-                </button>
+                </div>
               ))}
             </div>
           </nav>
@@ -1299,9 +1395,6 @@ export default function DashboardPage() {
                 </div>
               </div>
 
-              {/* GSAP Utilization Dynamic Bar Chart */}
-              <UsageChart appointments={appointments} />
-
               {/* Today's Schedule & Revenue Mix */}
               <div className="grid min-w-0 gap-5 xl:grid-cols-[1.35fr_.65fr]">
                 {/* Today's Schedule */}
@@ -1346,7 +1439,8 @@ export default function DashboardPage() {
                               apt.status === 'Confirmed' && 'bg-[#e7f2ea] text-[#528361]',
                               apt.status === 'Pending' && 'bg-[#fff0d7] text-[#a47328]',
                               apt.status === 'Archived' && 'bg-[#eee7df] text-[#756f69]',
-                              apt.status === 'Rejected' && 'bg-[#ffe7df] text-[#d46b4f]'
+                              apt.status === 'Rejected' && 'bg-[#ffe7df] text-[#d46b4f]',
+                              apt.status === 'Cancelled' && 'bg-[#eee7df] text-[#756f69]'
                             )}
                           >
                             {apt.status}
@@ -1359,15 +1453,30 @@ export default function DashboardPage() {
 
                 {/* Revenue Mix */}
                 <div className="min-w-0 rounded-[28px] bg-[#211f1c] p-4 text-white sm:p-6 md:p-7">
-                  <div className="flex items-center justify-between">
-                    <p className="eyebrow text-[#efb49f]">Revenue mix</p>
-                    <BarChart3 size={18} className="text-[#e89b80]" />
+                  <div className="flex items-start justify-between gap-3">
+                    <p className="eyebrow mt-1 text-[#efb49f]">Revenue mix</p>
+                    <div className="flex rounded-full bg-white/10 p-1 text-[10px] font-semibold">
+                      {([7, 30, 90] as const).map((days) => (
+                        <button
+                          key={days}
+                          type="button"
+                          onClick={() => setRevenueRange(days)}
+                          className={cn(
+                            'rounded-full px-2.5 py-1.5 transition',
+                            revenueRange === days ? 'bg-white text-[#211f1c]' : 'text-white/65 hover:text-white'
+                          )}
+                          aria-pressed={revenueRange === days}
+                        >
+                          {days} days
+                        </button>
+                      ))}
+                    </div>
                   </div>
-                  <p className="mt-6 break-words text-3xl font-medium tracking-[-.07em] sm:text-4xl">₦{totalRevenue.toLocaleString()}</p>
+                  <p className="mt-6 break-words text-3xl font-medium tracking-[-.07em] sm:text-4xl">₦{revenueForRange.toLocaleString()}</p>
                   <p className="mt-1 text-sm text-white/45">total collected this period</p>
 
                   <div className="mt-8 space-y-5">
-                    {serviceMix.map((item) => (
+                    {revenueMix.length > 0 ? revenueMix.map((item) => (
                       <div key={item.label}>
                         <div className="flex justify-between text-xs">
                           <span className="text-white/65">{item.label}</span>
@@ -1377,17 +1486,16 @@ export default function DashboardPage() {
                           <div className={`h-full rounded-full ${item.color}`} style={{ width: item.value }} />
                         </div>
                       </div>
-                    ))}
+                    )) : (
+                      <p className="text-xs text-white/45">No revenue in the selected period</p>
+                    )}
                   </div>
 
-                  <Link
-                    href={`/${activeSlug}`}
-                    className="mt-8 inline-flex w-full items-center justify-between rounded-xl bg-white/10 px-4 py-3 text-sm font-semibold text-white transition hover:bg-white/15"
-                  >
-                    Preview customer booking page <ArrowRight size={16} />
-                  </Link>
                 </div>
               </div>
+
+              {/* Appointment activity */}
+              <UsageChart appointments={appointments} />
             </div>
           )}
 
@@ -1449,7 +1557,7 @@ export default function DashboardPage() {
                   </div>
 
                   <div className="hidden items-center gap-1.5 rounded-full border border-[#ded8cf] bg-[#fbfaf7] p-1 text-xs font-semibold sm:flex">
-                    {(['All', 'Paid', 'Confirmed', 'Pending', 'Archived', 'Rejected'] as const).map((filter) => (
+                    {(['All', 'Paid', 'Confirmed', 'Pending', 'Cancelled', 'Archived', 'Rejected'] as const).map((filter) => (
                       <button
                         key={filter}
                         type="button"
@@ -1495,6 +1603,7 @@ export default function DashboardPage() {
                           ['Paid', 'Paid'],
                           ['Confirmed', 'Confirmed'],
                           ['Pending', 'Pending'],
+                          ['Cancelled', 'Cancelled'],
                           ['Archived', 'Archived'],
                           ['Rejected', 'Reject'],
                         ] as const).map(([filter, label]) => (
@@ -1556,7 +1665,8 @@ export default function DashboardPage() {
                                 apt.status === 'Confirmed' && 'bg-[#e7f2ea] text-[#528361]',
                                 apt.status === 'Pending' && 'bg-[#fff0d7] text-[#a47328]',
                                 apt.status === 'Archived' && 'bg-[#eee7df] text-[#756f69]',
-                                apt.status === 'Rejected' && 'bg-[#ffe7df] text-[#d46b4f]'
+                                apt.status === 'Rejected' && 'bg-[#ffe7df] text-[#d46b4f]',
+                                apt.status === 'Cancelled' && 'bg-[#eee7df] text-[#756f69]'
                               )}
                             >
                               {apt.status}
@@ -1839,7 +1949,8 @@ export default function DashboardPage() {
                                     appointment.status === 'Confirmed' && 'bg-[#e7f2ea] text-[#528361]',
                                     appointment.status === 'Pending' && 'bg-[#fff0d7] text-[#a47328]',
                                     appointment.status === 'Archived' && 'bg-[#eee7df] text-[#756f69]',
-                                    appointment.status === 'Rejected' && 'bg-[#ffe7df] text-[#d46b4f]'
+                                    appointment.status === 'Rejected' && 'bg-[#ffe7df] text-[#d46b4f]',
+                                    appointment.status === 'Cancelled' && 'bg-[#eee7df] text-[#756f69]'
                                   )}
                                 >
                                   {appointment.status}
@@ -1930,23 +2041,23 @@ export default function DashboardPage() {
                         <input
                           required
                           value={newSvcName}
-                          onChange={(e) => setNewSvcName(e.target.value)}
-                          placeholder="e.g. Barbing"
+                          readOnly
+                          className="cursor-not-allowed bg-[#f8f5f0]"
                         />
                       </label>
 
                       <label className="field">
                         Category type
-                        <select
-                          value={newSvcCategory}
-                          onChange={(e) => setNewSvcCategory(e.target.value as Service['category'])}
-                          className="w-full rounded-xl border border-[#ded8cf] bg-white px-4 py-3 text-sm outline-none"
-                        >
-                          <option value="hair">Hair dressing</option>
-                          <option value="barbing">Barbing</option>
-                          <option value="spa">Spa</option>
-                          <option value="general">General</option>
-                        </select>
+                        <input
+                          readOnly
+                          value={
+                            newSvcCategory === 'barbing' ? 'Barbing'
+                              : newSvcCategory === 'spa' ? 'Spa'
+                                : newSvcCategory === 'general' ? 'General (existing category)'
+                                  : 'Hair dressing'
+                          }
+                          className="cursor-not-allowed bg-[#f8f5f0]"
+                        />
                       </label>
 
                       <label className="field">
@@ -2316,9 +2427,9 @@ export default function DashboardPage() {
 
                 <div className="rounded-[28px] border border-[#e5ddd4] bg-[#fffdf9] p-6 md:p-8 shadow-sm">
                   <h3 className="text-base font-semibold">Communication & Alerts</h3>
-                  <p className="text-xs text-[#8c847c]">Control which notification channels alert you for booking changes.</p>
+                  <p className="text-xs text-[#8c847c]">Choose whether to receive email alerts for booking changes.</p>
 
-                  <div className="mt-5 grid gap-4 sm:grid-cols-2">
+                  <div className="mt-5 grid gap-4">
                     <div className="flex items-center justify-between rounded-2xl border border-[#eee7df] bg-[#fbfaf7] p-4">
                       <div>
                         <p className="text-sm font-semibold">Email Notifications</p>
@@ -2331,20 +2442,22 @@ export default function DashboardPage() {
                         className="size-4 accent-[#d46b4f]"
                       />
                     </div>
+                  </div>
+                </div>
 
-                    <div className="flex items-center justify-between rounded-2xl border border-[#eee7df] bg-[#fbfaf7] p-4">
-                      <div>
-                        <p className="text-sm font-semibold">SMS Alert Notifications</p>
-                        <p className="text-xs text-[#8c847c]">Send SMS text dispatch to your phone for last-minute walk-ins.</p>
-                      </div>
-                      <input
-                        type="checkbox"
-                        checked={businessSettings.smsAlerts}
-                        onChange={(e) => setBusinessSettings({ ...businessSettings, smsAlerts: e.target.checked })}
-                        className="size-4 accent-[#d46b4f]"
-                      />
+                <div className="rounded-[28px] border border-[#e5ddd4] bg-[#fffdf9] p-6 md:p-8 shadow-sm">
+                  <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+                    <div>
+                      <h3 className="text-base font-semibold">Paystack payments & payouts</h3>
+                      <p className="mt-1 max-w-2xl text-xs leading-5 text-[#8c847c]">
+                        Booka processes customer deposits and balances through Paystack. Contact Booka to configure
+                        your studio’s Paystack subaccount and settlement details.
+                      </p>
                     </div>
                   </div>
+                  <p className="mt-4 border-t border-[#eee7df] pt-4 text-[11px] leading-5 text-[#8c847c]">
+                    Payments are confirmed by Paystack webhooks. The studio’s configured settlement details determine where its share is paid.
+                  </p>
                 </div>
               </form>
             </div>

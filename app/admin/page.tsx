@@ -30,7 +30,7 @@ interface StudioSummary {
 
 interface RecentBooking {
   booking_id: string
-  paystack_reference: string | null
+  payment_reference: string | null
   business_name: string
   client_name: string
   amount: number
@@ -135,15 +135,28 @@ export default function AdminOverviewPage() {
         const since = range === 'all'
           ? null
           : new Date(Date.now() - Number(range) * 24 * 60 * 60 * 1000).toISOString().slice(0, 10)
-        const [statsResult, activityResult, studiosResult, bookingsResult] = await Promise.all([
-          supabase.rpc('admin_overview_stats', { p_since: since }),
-          supabase.rpc('admin_daily_activity', { p_since: since }),
-          supabase.rpc('admin_list_studios'),
-          supabase.rpc('admin_list_bookings', { p_limit: 8 }),
-        ])
+        const overviewQueries = [
+          ['admin_overview_stats', supabase.rpc('admin_overview_stats', { p_since: since })],
+          ['admin_daily_activity', supabase.rpc('admin_daily_activity', { p_since: since })],
+          ['admin_list_studios', supabase.rpc('admin_list_studios')],
+          ['admin_list_bookings', supabase.rpc('admin_list_bookings', { p_limit: 8 })],
+        ] as const
+        const [statsResult, activityResult, studiosResult, bookingsResult] = await Promise.all(
+          overviewQueries.map(([, result]) => result)
+        )
 
-        const failedResult = [statsResult, activityResult, studiosResult, bookingsResult].find((result) => result.error)
-        if (failedResult?.error) throw failedResult.error
+        const overviewResults = [statsResult, activityResult, studiosResult, bookingsResult]
+        const failedIndex = overviewResults.findIndex((result) => result.error)
+        if (failedIndex >= 0) {
+          const failedQuery = overviewQueries[failedIndex]
+          const failedResult = overviewResults[failedIndex]
+          const error = failedResult.error
+          const message = error && typeof error === 'object' && 'message' in error &&
+            typeof error.message === 'string'
+            ? error.message
+            : 'Unknown Supabase error'
+          throw new Error(`${failedQuery[0]} failed: ${message}`)
+        }
 
         if (!active) return
         setStats(((statsResult.data ?? []) as OverviewStats[])[0] ?? null)
@@ -153,7 +166,14 @@ export default function AdminOverviewPage() {
         setErrorMessage('')
       } catch (error) {
         if (active) {
-          setErrorMessage(error instanceof Error ? error.message : 'Could not load admin overview.')
+          setErrorMessage(
+            error instanceof Error
+              ? error.message
+              : typeof error === 'object' && error !== null && 'message' in error &&
+                  typeof error.message === 'string'
+                ? error.message
+                : 'Could not load admin overview.'
+          )
         }
       } finally {
         isLoadingOverview = false
@@ -413,7 +433,7 @@ export default function AdminOverviewPage() {
                   <div className="min-w-0">
                     <p className="truncate text-sm font-semibold">{booking.business_name}</p>
                     <p className="mt-0.5 truncate text-xs text-[#756f69]">
-                      {booking.client_name} · {booking.paystack_reference || booking.booking_id}
+                      {booking.client_name} · {booking.payment_reference || booking.booking_id}
                     </p>
                   </div>
                   <div className="flex shrink-0 items-center justify-between gap-4 sm:justify-end">

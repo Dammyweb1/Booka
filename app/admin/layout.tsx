@@ -12,9 +12,12 @@ import {
   LayoutDashboard,
   LogOut,
   Menu,
+  PanelLeftClose,
+  PanelLeftOpen,
   Settings,
   ShieldCheck,
   Store,
+  Sparkles,
   X,
   Users,
   WalletCards,
@@ -38,6 +41,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
   const [adminEmail, setAdminEmail] = useState('Admin')
   const [adminRole, setAdminRole] = useState('superadmin')
   const [mobileNavOpen, setMobileNavOpen] = useState(false)
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
   const [verificationError, setVerificationError] = useState('')
 
   // Pages that don't need the admin sidebar
@@ -236,29 +240,48 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
           className="fixed inset-0 z-30 bg-black/40 lg:hidden"
         />
       )}
-      <div aria-hidden="true" className="hidden w-64 shrink-0 lg:block" />
+      <div
+        aria-hidden="true"
+        className={`hidden shrink-0 lg:block ${sidebarCollapsed ? 'w-20' : 'w-64'}`}
+      />
       {/* ========================================================================= */}
       {/* PERSISTENT FOREST DARK SIDEBAR                                            */}
       {/* ========================================================================= */}
-      <aside className={`fixed inset-y-0 left-0 z-40 flex h-dvh w-64 shrink-0 flex-col justify-between overflow-y-auto border-r border-[#203027] bg-[#141f19] p-5 text-[#f8f5f0] transition-transform lg:translate-x-0 ${mobileNavOpen ? 'translate-x-0' : '-translate-x-full'}`}>
+      <aside
+        id="admin-sidebar"
+        className={`fixed inset-y-0 left-0 z-40 flex h-dvh w-64 shrink-0 flex-col justify-between overflow-y-auto border-r border-[#203027] bg-[#141f19] p-5 text-[#f8f5f0] transition-all lg:translate-x-0 ${sidebarCollapsed ? 'lg:w-20 lg:p-3' : 'lg:w-64'} ${mobileNavOpen ? 'translate-x-0' : '-translate-x-full'}`}
+      >
         <div>
           {/* Logo & Category */}
-          <div className="flex items-center justify-between pb-6 border-b border-white/10">
-            <Logo light href="/admin" />
+          <div className={`flex items-center justify-between pb-6 border-b border-white/10 ${sidebarCollapsed ? 'lg:justify-center' : ''}`}>
+            <Logo light href="/admin" className={sidebarCollapsed ? 'lg:hidden' : ''} />
+            {sidebarCollapsed && (
+              <Link
+                href="/admin"
+                aria-label="Booka admin home"
+                title="Booka admin home"
+                className="hidden size-8 place-items-center rounded-[10px] bg-white text-[#1e1c1a] lg:grid"
+              >
+                <Sparkles size={16} />
+              </Link>
+            )}
             <button type="button" onClick={() => setMobileNavOpen(false)} aria-label="Close navigation" className="rounded-lg p-1 text-[#8ea396] hover:bg-white/10 lg:hidden">
               <X className="size-5" />
             </button>
-            <span className="hidden font-mono text-[9px] uppercase tracking-[0.2em] text-[#8ea396] lg:inline">
+            <span className={`${sidebarCollapsed ? 'hidden' : 'hidden font-mono text-[9px] uppercase tracking-[0.2em] text-[#8ea396] lg:inline'}`}>
               MISSION CONTROL
             </span>
           </div>
 
           {/* Workspace Card */}
-          <div className="mt-5 p-3 rounded-xl bg-[#1b2b23] border border-white/10 flex items-center gap-3">
+          <div
+            title={sidebarCollapsed ? 'Booka Platform — Superadmin workspace' : undefined}
+            className={`mt-5 rounded-xl border border-white/10 bg-[#1b2b23] p-3 flex items-center gap-3 ${sidebarCollapsed ? 'lg:justify-center lg:p-2' : ''}`}
+          >
             <div className="size-8 rounded-lg bg-[#273d32] flex items-center justify-center text-[#8ed8a3]">
               <Building2 className="size-4" />
             </div>
-            <div className="min-w-0 flex-1">
+            <div className={`min-w-0 flex-1 ${sidebarCollapsed ? 'lg:hidden' : ''}`}>
               <p className="text-xs font-semibold text-white truncate">Booka Platform</p>
               <p className="text-[10px] text-[#8ea396] truncate">Superadmin workspace</p>
             </div>
@@ -269,7 +292,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
             {navItems.map((group) => (
               group.items.some((item) => item.roles.includes(adminRole)) &&
               <div key={group.group}>
-                <p className="text-[9px] font-mono tracking-[0.2em] text-[#6c8576] uppercase font-bold px-2 mb-2">
+                <p className={`${sidebarCollapsed ? 'hidden' : 'text-[9px] font-mono tracking-[0.2em] text-[#6c8576] uppercase font-bold px-2 mb-2'}`}>
                   {group.group}
                 </p>
                 <div className="space-y-1">
@@ -284,15 +307,19 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
                         key={item.label}
                         href={item.href}
                         onClick={() => setMobileNavOpen(false)}
+                        title={sidebarCollapsed ? item.label : undefined}
+                        aria-label={sidebarCollapsed ? item.label : undefined}
                         className={`flex items-center justify-between px-3 py-2 rounded-xl text-xs font-medium transition-all ${
+                          sidebarCollapsed ? 'lg:justify-center lg:px-2' : ''
+                        } ${
                           isActive
                             ? 'bg-[#21352a] text-white font-semibold border border-white/10 shadow-sm'
                             : 'text-[#9fb0a5] hover:bg-white/5 hover:text-white'
                         }`}
                       >
-                        <div className="flex items-center gap-2.5">
+                        <div className={`flex items-center gap-2.5 ${sidebarCollapsed ? 'lg:gap-0' : ''}`}>
                           <Icon className={`size-4 ${isActive ? 'text-[#e5b882]' : 'text-[#7d9486]'}`} />
-                          <span>{item.label}</span>
+                          <span className={sidebarCollapsed ? 'lg:hidden' : ''}>{item.label}</span>
                         </div>
                       </Link>
                     )
@@ -306,19 +333,24 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
         {/* Bottom Status & Admin Profile */}
         <div className="pt-6 space-y-4 border-t border-white/10">
           {/* Admin Profile */}
-          <div className="flex items-center justify-between pt-2">
-            <div className="flex items-center gap-2.5 min-w-0">
+          <div className={`flex items-center justify-between pt-2 ${sidebarCollapsed ? 'lg:flex-col lg:gap-3' : ''}`}>
+            <div
+              title={sidebarCollapsed ? `${adminEmail} — Platform ${adminRole}` : undefined}
+              className={`flex items-center gap-2.5 min-w-0 ${sidebarCollapsed ? 'lg:justify-center' : ''}`}
+            >
               <div className="size-8 rounded-lg bg-[#273d32] text-[#8ed8a3] flex items-center justify-center shrink-0">
                 <ShieldCheck className="size-4" />
               </div>
-              <div className="min-w-0">
+              <div className={`min-w-0 ${sidebarCollapsed ? 'lg:hidden' : ''}`}>
                 <p className="text-xs font-semibold text-white capitalize truncate">{adminEmail}</p>
                 <p className="text-[10px] text-[#8ea396] truncate">Platform {adminRole}</p>
               </div>
             </div>
             <button
+              type="button"
               onClick={handleSignOut}
               title="Sign out"
+              aria-label="Sign out"
               className="p-1.5 rounded-lg text-[#8ea396] hover:bg-white/10 hover:text-white transition-colors"
             >
               <LogOut className="size-4" />
@@ -340,6 +372,19 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
               className="rounded-lg p-2 text-[#756f69] hover:bg-black/5 lg:hidden"
             >
               <Menu className="size-5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setSidebarCollapsed((collapsed) => !collapsed)}
+              aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+              aria-expanded={!sidebarCollapsed}
+              aria-controls="admin-sidebar"
+              title={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+              className="hidden rounded-lg p-2 text-[#756f69] hover:bg-black/5 lg:inline-flex"
+            >
+              {sidebarCollapsed
+                ? <PanelLeftOpen className="size-5" />
+                : <PanelLeftClose className="size-5" />}
             </button>
             <div className="min-w-0 leading-tight">
               <p className="max-w-40 truncate whitespace-nowrap text-sm text-[#756f69]">

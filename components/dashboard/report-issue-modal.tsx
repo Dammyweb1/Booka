@@ -53,7 +53,7 @@ export function ReportIssueModal({
 
     try {
       const supabase = createSupabaseClient()
-      const refLabel = appointment.paystackReference || appointment.id
+      const refLabel = appointment.paymentReference || appointment.id
       const subject = isPayment
         ? `Payment issue (${refLabel}) — ${appointment.clientName}`
         : `Booking issue (${appointment.id}) — ${appointment.clientName}`
@@ -64,7 +64,7 @@ export function ReportIssueModal({
         `Service: ${appointment.serviceName}`,
         `Scheduled: ${appointment.date} at ${appointment.time}`,
         `Amount: ${formatNaira(paidNaira)} (${appointment.payment_status === 'paid' ? 'Paid deposit' : appointment.status})`,
-        appointment.paystackReference ? `Paystack Ref: ${appointment.paystackReference}` : null,
+        appointment.paymentReference ? `Payment ref: ${appointment.paymentReference}` : null,
       ].filter(Boolean)
 
       const fullDescription = `${details.trim()}\n\n--- Context ---\n${contextLines.join('\n')}`
@@ -122,9 +122,9 @@ export function ReportIssueModal({
           <p className="mt-1 text-[#756f69]">
             {appointment.date} at {appointment.time} · {formatNaira(paidNaira)}
           </p>
-          {appointment.paystackReference && (
+          {appointment.paymentReference && (
             <p className="mt-1 font-mono text-[11px] text-[#8c847c]">
-              Ref: {appointment.paystackReference}
+              Ref: {appointment.paymentReference}
             </p>
           )}
         </div>
@@ -164,7 +164,7 @@ export function ReportIssueModal({
                 rows={4}
                 value={details}
                 onChange={(e) => setDetails(e.target.value)}
-                placeholder={isPayment ? 'e.g. Deposit shows paid on Paystack but payout is missing...' : 'e.g. Client requested a reschedule or had a booking conflict...'}
+                placeholder={isPayment ? 'e.g. Deposit shows paid in Booka but payout is missing...' : 'e.g. Client requested a reschedule or had a booking conflict...'}
                 className="mt-1.5 w-full rounded-xl border border-[#e5ddd4] bg-[#fbfaf7] p-3 text-xs outline-none transition focus:border-[#d46b4f]"
               />
             </label>

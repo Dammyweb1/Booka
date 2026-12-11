@@ -1,8 +1,11 @@
+export type BusinessServiceCategory = 'barbing' | 'spa' | 'hair'
+export type ServiceCategory = BusinessServiceCategory | 'general'
+
 export interface Service {
   id: string
   name: string
   detail: string
-  category: 'barbing' | 'spa' | 'hair' | 'general'
+  category: ServiceCategory
   durationMinutes: number
   price: number
   color: string
@@ -16,6 +19,7 @@ export interface ServiceAddon {
   name: string
   price: number
   durationMinutes: number
+  availableTimeSlots: string[]
   isActive: boolean
 }
 
@@ -37,14 +41,14 @@ export interface Appointment {
   deposit_paid_kobo: number
   payment_status: 'unpaid' | 'paid'
   paymentMethod?: string
-  paystackReference?: string
+  paymentReference?: string
   balancePaidKobo?: number
   balancePaymentStatus?: 'unpaid' | 'pending' | 'paid'
   balancePaymentMethod?: string
-  balancePaystackReference?: string
+  balancePaymentReference?: string
   balancePaymentUrl?: string
   balancePaidAt?: string
-  status: 'Paid' | 'Confirmed' | 'Pending' | 'Archived' | 'Rejected'
+  status: 'Paid' | 'Confirmed' | 'Pending' | 'Archived' | 'Rejected' | 'Cancelled'
 }
 
 export interface Business {
@@ -94,7 +98,6 @@ export interface BusinessSettings {
   currency: string
   autoConfirm: boolean
   emailAlerts: boolean
-  smsAlerts: boolean
   cancellationWindow: string
 }
 

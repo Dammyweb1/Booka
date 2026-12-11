@@ -19,10 +19,10 @@ interface Studio {
   slug: string
   owner: string
   contact: string
-  bank: string
+  subaccountCode: string
+  settlementBank: string
   accountNumber: string
   accountName: string
-  subaccountCode: string
   feeShare: string
   studioShare: number
   platformFee: number
@@ -37,15 +37,16 @@ interface Studio {
 }
 
 const exportStudios = (studios: Studio[]) => {
-  const columns = ['Business', 'Slug', 'Owner', 'Email and phone', 'Location', 'Bank', 'Subaccount', 'Studio share', 'Platform fee']
+  const columns = ['Business', 'Slug', 'Owner', 'Email and phone', 'Location', 'Paystack subaccount', 'Settlement bank', 'Account number', 'Studio share', 'Platform fee']
   const rows = studios.map((studio) => [
     studio.name,
     studio.slug,
     studio.owner,
     studio.contact,
     studio.location,
-    studio.bank,
     studio.subaccountCode,
+    studio.settlementBank,
+    studio.accountNumber,
     studio.studioShare,
     studio.platformFee,
   ])
@@ -109,6 +110,13 @@ export default function AdminStudiosPage() {
   const [editStudioShare, setEditStudioShare] = useState(97)
   const [editPlatformFee, setEditPlatformFee] = useState(3)
   const [editBearer, setEditBearer] = useState<'subaccount' | 'account'>('subaccount')
+  const [editSubaccountCode, setEditSubaccountCode] = useState('')
+  const [editSettlementBank, setEditSettlementBank] = useState('')
+  const [editAccountNumber, setEditAccountNumber] = useState('')
+  const [editAccountName, setEditAccountName] = useState('')
+  const [isSavingSettlement, setIsSavingSettlement] = useState(false)
+  const [settlementSaveError, setSettlementSaveError] = useState('')
+  const [settlementSaveSuccess, setSettlementSaveSuccess] = useState(false)
   const [isSaving, setIsSaving] = useState(false)
   const [saveSuccess, setSaveSuccess] = useState(false)
   const [saveError, setSaveError] = useState('')
@@ -131,7 +139,7 @@ export default function AdminStudiosPage() {
         if (isCurrent) {
           setStudios(((data ?? []) as AdminStudioRow[]).map((row) => {
             const subaccountCode = row.paystack_subaccount_code ?? ''
-            const bank = row.settlement_bank ?? ''
+            const settlementBank = row.settlement_bank ?? ''
             const accountNumber = row.account_number ?? ''
             const studioShare = Number(row.fee_share_percent)
             const platformFee = Number(row.platform_fee_percent)
@@ -143,15 +151,15 @@ export default function AdminStudiosPage() {
               slug: `/${row.slug.replace(/^\/+/, '')}`,
               owner: row.owner_name,
               contact: [row.email, row.phone].filter(Boolean).join(' · '),
-              bank,
+              subaccountCode,
+              settlementBank,
               accountNumber,
               accountName: row.account_name ?? '',
-              subaccountCode,
               feeShare: `${studioShare}% / ${platformFee}%`,
               studioShare,
               platformFee,
               feeBearer: row.fee_bearer === 'account' ? 'account' : 'subaccount',
-              status: subaccountCode && bank && accountNumber ? 'Ready' as const : 'Action needed' as const,
+              status: subaccountCode && settlementBank && accountNumber ? 'Ready' as const : 'Action needed' as const,
               appointments: Number(row.appointment_count),
               grossVolume: Number(row.gross_volume),
               lifecycleStatus: row.lifecycle_status,
@@ -181,12 +189,18 @@ export default function AdminStudiosPage() {
     setEditStudioShare(studio.studioShare)
     setEditPlatformFee(studio.platformFee)
     setEditBearer(studio.feeBearer)
+    setEditSubaccountCode(studio.subaccountCode)
+    setEditSettlementBank(studio.settlementBank)
+    setEditAccountNumber(studio.accountNumber)
+    setEditAccountName(studio.accountName)
     setLifecycleReason(studio.suspensionReason)
     setVerificationStatus(studio.verificationStatus)
     setVerificationNote(studio.verificationNote)
     setVerificationSaved(false)
     setSaveError('')
     setSaveSuccess(false)
+    setSettlementSaveError('')
+    setSettlementSaveSuccess(false)
     setActionError('')
     setDrawerOpen(true)
   }
@@ -310,6 +324,50 @@ export default function AdminStudiosPage() {
     }
   }
 
+  const handleSaveSettlement = async () => {
+    if (!selectedStudio) return
+    if (
+      !/^[A-Za-z0-9_]{3,80}$/.test(editSubaccountCode.trim()) ||
+      !editSettlementBank.trim() ||
+      !/^\d{10}$/.test(editAccountNumber.trim()) ||
+      !editAccountName.trim()
+    ) {
+      setSettlementSaveError('Enter a valid subaccount code, bank, 10-digit account number, and account name.')
+      return
+    }
+
+    setIsSavingSettlement(true)
+    setSettlementSaveError('')
+    setSettlementSaveSuccess(false)
+    try {
+      const supabase = createSupabaseClient()
+      const { error } = await supabase.rpc('admin_update_studio_paystack_settlement', {
+        p_business_id: selectedStudio.id,
+        p_paystack_subaccount_code: editSubaccountCode.trim(),
+        p_settlement_bank: editSettlementBank.trim(),
+        p_account_number: editAccountNumber.trim(),
+        p_account_name: editAccountName.trim(),
+      })
+      if (error) throw error
+
+      const updated = {
+        ...selectedStudio,
+        subaccountCode: editSubaccountCode.trim(),
+        settlementBank: editSettlementBank.trim(),
+        accountNumber: editAccountNumber.trim(),
+        accountName: editAccountName.trim(),
+        status: 'Ready' as const,
+      }
+      setSelectedStudio(updated)
+      setStudios((current) => current.map((studio) => studio.id === updated.id ? updated : studio))
+      setSettlementSaveSuccess(true)
+    } catch (error) {
+      setSettlementSaveError(error instanceof Error ? error.message : 'Could not save Paystack settlement.')
+    } finally {
+      setIsSavingSettlement(false)
+    }
+  }
+
   const pendingCount = studios.filter((studio) => studio.status === 'Action needed').length
   const averagePlatformFee = studios.length
     ? studios.reduce((total, studio) => total + studio.platformFee, 0) / studios.length
@@ -323,7 +381,9 @@ export default function AdminStudiosPage() {
       return (
         s.name.toLowerCase().includes(q) ||
         s.slug.toLowerCase().includes(q) ||
-        s.bank.toLowerCase().includes(q)
+        s.subaccountCode.toLowerCase().includes(q) ||
+        s.settlementBank.toLowerCase().includes(q) ||
+        s.accountNumber.toLowerCase().includes(q)
       )
     }
     return true
@@ -350,10 +410,10 @@ export default function AdminStudiosPage() {
         <div className="mt-8 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
           <div>
             <h1 className="text-3xl font-medium tracking-tight text-[#1e1c1a]">
-              Studios & subaccounts
+              Studios & Paystack subaccounts
             </h1>
             <p className="mt-1 text-sm text-[#756f69]">
-              The businesses behind the bookings. Keep every payout ready.
+              The businesses behind the bookings and their Paystack settlement setup.
             </p>
           </div>
 
@@ -379,7 +439,7 @@ export default function AdminStudiosPage() {
             <p className="text-xs text-[#756f69] font-medium">Needs attention</p>
             <div className="mt-4 flex items-baseline gap-3">
               <span className="text-3xl font-semibold font-mono tracking-tight text-[#c0822e]">{pendingCount}</span>
-              <span className="text-xs text-[#756f69]">Missing payout details</span>
+              <span className="text-xs text-[#756f69]">Missing Paystack settlement details</span>
             </div>
           </div>
 
@@ -410,7 +470,7 @@ export default function AdminStudiosPage() {
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search studio, slug or settlement bank..."
+                placeholder="Search studio, slug or Paystack subaccount..."
                 className="w-full h-10 pl-10 pr-3.5 rounded-xl border border-[#ded8cf] bg-[#faf8f5] text-xs text-[#1e1c1a] placeholder-[#8c847c] focus:outline-none focus:border-[#c0593c]"
               />
             </div>
@@ -437,7 +497,7 @@ export default function AdminStudiosPage() {
                   : 'text-[#756f69] hover:text-[#1e1c1a]'
               }`}
             >
-              Active subaccount
+              Paystack subaccount ready
             </button>
             <button
               onClick={() => setFilterTab('pending')}
@@ -447,7 +507,7 @@ export default function AdminStudiosPage() {
                   : 'text-[#756f69] hover:text-[#1e1c1a]'
               }`}
             >
-              Needs bank info
+              Needs settlement setup
             </button>
           </div>
 
@@ -458,8 +518,8 @@ export default function AdminStudiosPage() {
                 <tr className="text-[#8c847c] border-b border-[#f0ece4]">
                   <th className="py-3.5 font-medium">Studio</th>
                   <th className="py-3.5 font-medium">Public page</th>
+                  <th className="py-3.5 font-medium">Paystack subaccount</th>
                   <th className="py-3.5 font-medium">Settlement bank</th>
-                  <th className="py-3.5 font-medium">Subaccount code</th>
                   <th className="py-3.5 font-medium">Fee share</th>
                   <th className="py-3.5 font-medium">Status</th>
                   <th className="py-3.5 font-medium text-right"></th>
@@ -492,18 +552,18 @@ export default function AdminStudiosPage() {
                     <td className="py-4 font-mono text-[#756f69]">{studio.slug}</td>
 
                     <td className="py-4 text-[#1e1c1a]">
-                      {studio.bank ? (
-                        <span>{studio.bank}</span>
+                      {studio.subaccountCode ? (
+                        <span className="font-mono">{studio.subaccountCode}</span>
                       ) : (
-                        <span className="text-[#756f69] italic">Not provided</span>
+                        <span className="text-[#756f69] italic">Not configured</span>
                       )}
                     </td>
 
                     <td className="py-4 font-mono text-xs">
-                      {!studio.subaccountCode ? (
-                        <span className="text-[#756f69]">Not created</span>
+                      {!studio.settlementBank ? (
+                        <span className="text-[#756f69]">Not configured</span>
                       ) : (
-                        <span className="text-[#1e1c1a]">{studio.subaccountCode}</span>
+                        <span className="text-[#1e1c1a]">{studio.settlementBank} · {studio.accountNumber}</span>
                       )}
                     </td>
 
@@ -565,10 +625,10 @@ export default function AdminStudiosPage() {
             </div>
             <div>
               <p className="text-xs font-semibold text-[#1e1c1a]">
-                Good banking details make great settlements.
+                Paystack subaccounts enable checkout and direct studio settlement.
               </p>
               <p className="text-[11px] text-[#73583a]">
-                Studios must complete bank verification before payouts can begin.
+                Configure each studio with its Paystack subaccount code and settlement bank details.
               </p>
             </div>
           </div>
@@ -672,13 +732,13 @@ export default function AdminStudiosPage() {
                 </div>
               </div>
 
-              {/* Settlement Account */}
+              {/* Paystack settlement details */}
               <div className="mt-8 rounded-2xl border border-[#e5ddd4] bg-[#faf8f5] p-4">
                 <div className="flex items-start justify-between gap-3">
                   <div>
-                    <h3 className="text-sm font-semibold text-[#1e1c1a]">Settlement account</h3>
+                    <h3 className="text-sm font-semibold text-[#1e1c1a]">Paystack settlement</h3>
                     <p className="mt-1 text-[11px] leading-5 text-[#756f69]">
-                      Payout details managed through Paystack.
+                      Studio subaccount and destination bank details used for split settlement.
                     </p>
                   </div>
                   <span className="shrink-0 rounded-full border border-[#ded8cf] bg-white px-2.5 py-1 text-[9px] font-semibold tracking-wider text-[#756f69]">
@@ -686,34 +746,59 @@ export default function AdminStudiosPage() {
                   </span>
                 </div>
 
-                <div className="mt-4 grid grid-cols-2 gap-2.5 text-xs">
-                  <div className="min-w-0 rounded-xl border border-[#eee7df] bg-white p-3">
-                    <p className="text-[10px] font-medium uppercase tracking-wide text-[#8c847c]">Settlement bank</p>
-                    <p className={`mt-1 break-words font-medium ${selectedStudio.bank ? 'text-[#1e1c1a]' : 'text-[#8c847c]'}`}>
-                      {selectedStudio.bank || 'Not provided'}
-                    </p>
+                <div className="mt-4 space-y-3">
+                  <label className="block text-xs font-medium text-[#756f69]">
+                    Paystack subaccount code
+                    <input
+                      value={editSubaccountCode}
+                      onChange={(event) => setEditSubaccountCode(event.target.value)}
+                      placeholder="ACCT_..."
+                      className="mt-1.5 h-10 w-full rounded-xl border border-[#ded8cf] bg-white px-3 font-mono text-xs text-[#1e1c1a] outline-none focus:border-[#c0593c]"
+                    />
+                  </label>
+                  <label className="block text-xs font-medium text-[#756f69]">
+                    Settlement bank
+                    <input
+                      value={editSettlementBank}
+                      onChange={(event) => setEditSettlementBank(event.target.value)}
+                      placeholder="Bank name"
+                      className="mt-1.5 h-10 w-full rounded-xl border border-[#ded8cf] bg-white px-3 text-xs text-[#1e1c1a] outline-none focus:border-[#c0593c]"
+                    />
+                  </label>
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <label className="block text-xs font-medium text-[#756f69]">
+                      Account number
+                      <input
+                        value={editAccountNumber}
+                        onChange={(event) => setEditAccountNumber(event.target.value.replace(/\D/g, '').slice(0, 10))}
+                        inputMode="numeric"
+                        placeholder="10 digits"
+                        className="mt-1.5 h-10 w-full rounded-xl border border-[#ded8cf] bg-white px-3 font-mono text-xs text-[#1e1c1a] outline-none focus:border-[#c0593c]"
+                      />
+                    </label>
+                    <label className="block text-xs font-medium text-[#756f69]">
+                      Account name
+                      <input
+                        value={editAccountName}
+                        onChange={(event) => setEditAccountName(event.target.value)}
+                        className="mt-1.5 h-10 w-full rounded-xl border border-[#ded8cf] bg-white px-3 text-xs text-[#1e1c1a] outline-none focus:border-[#c0593c]"
+                      />
+                    </label>
                   </div>
-
-                  <div className="min-w-0 rounded-xl border border-[#eee7df] bg-white p-3">
-                    <p className="text-[10px] font-medium uppercase tracking-wide text-[#8c847c]">Account number</p>
-                    <p className={`mt-1 break-all font-mono ${selectedStudio.accountNumber ? 'text-[#1e1c1a]' : 'text-[#8c847c]'}`}>
-                      {selectedStudio.accountNumber || 'Not provided'}
-                    </p>
-                  </div>
-
-                  <div className="min-w-0 rounded-xl border border-[#eee7df] bg-white p-3">
-                    <p className="text-[10px] font-medium uppercase tracking-wide text-[#8c847c]">Account name</p>
-                    <p className={`mt-1 break-words font-medium ${selectedStudio.accountName ? 'text-[#1e1c1a]' : 'text-[#8c847c]'}`}>
-                      {selectedStudio.accountName || 'Not provided'}
-                    </p>
-                  </div>
-
-                  <div className="min-w-0 rounded-xl border border-[#eee7df] bg-white p-3">
-                    <p className="text-[10px] font-medium uppercase tracking-wide text-[#8c847c]">Subaccount code</p>
-                    <p className={`mt-1 break-all font-mono ${selectedStudio.subaccountCode ? 'text-[#1e1c1a]' : 'text-[#8c847c]'}`}>
-                      {selectedStudio.subaccountCode || 'Not created'}
-                    </p>
-                  </div>
+                  {settlementSaveError && (
+                    <p role="alert" className="text-xs text-red-700">{settlementSaveError}</p>
+                  )}
+                  {settlementSaveSuccess && (
+                    <p role="status" className="text-xs text-[#528361]">Settlement details saved.</p>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => void handleSaveSettlement()}
+                    disabled={isSavingSettlement}
+                    className="rounded-lg bg-[#1e1c1a] px-3 py-2 text-xs font-semibold text-white disabled:opacity-50"
+                  >
+                    {isSavingSettlement ? 'Saving...' : 'Save settlement'}
+                  </button>
                 </div>
 
                 <div className={`mt-3 flex items-center justify-between rounded-xl px-3 py-2.5 text-xs ${
@@ -863,14 +948,14 @@ export default function AdminStudiosPage() {
                 </div>
 
                 <div>
-                  <label className="block text-xs text-[#756f69] mb-1.5">Bearer of Paystack charges</label>
+                  <label className="block text-xs text-[#756f69] mb-1.5">Who pays Paystack processing fees</label>
                   <select
                     value={editBearer}
                     onChange={(e) => setEditBearer(e.target.value === 'account' ? 'account' : 'subaccount')}
                     className="w-full h-11 px-3.5 rounded-xl border border-[#ded8cf] bg-[#faf8f5] text-xs text-[#1e1c1a] focus:outline-none focus:border-[#c0593c]"
                   >
-                    <option value="subaccount">Subaccount (Owner)</option>
-                    <option value="account">Booka Master Account</option>
+                    <option value="subaccount">Studio subaccount</option>
+                    <option value="account">Booka (platform)</option>
                   </select>
                 </div>
 
@@ -878,7 +963,7 @@ export default function AdminStudiosPage() {
                   <p role="alert" className="text-xs text-red-700">{saveError}</p>
                 )}
                   <p className="text-[11px] text-[#8c847c]">
-                    These settings are saved for future payment-routing integration.
+                    The selected fee bearer is locked once the studio has a Paystack subaccount.
                   </p>
               </div>
 

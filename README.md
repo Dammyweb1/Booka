@@ -9,7 +9,7 @@ Booka is a service-booking platform for independent businesses. Business owners 
 - Public booking pages for individual businesses
 - Password recovery flow
 - Responsive landing page and product information pages
-- Paystack checkout endpoints currently restricted to sandbox test mode
+- Paystack checkout with webhook-confirmed booking and balance payments
 
 ## Tech stack
 
@@ -17,7 +17,7 @@ Booka is a service-booking platform for independent businesses. Business owners 
 - TypeScript
 - Supabase Auth and Postgres
 - Tailwind CSS
-- Paystack sandbox integration
+- Paystack subaccounts and split payments
 
 ## Getting started
 
@@ -53,11 +53,25 @@ ZEPTOMAIL_SMTP_FROM=
 
 Keep secret values private. Never expose `SUPABASE_SERVICE_ROLE_KEY`, `PAYSTACK_SECRET_KEY`, `CRON_SECRET`, or `ZEPTOMAIL_SMTP_PASSWORD` in browser code, commit them to GitHub, or assign them to a `NEXT_PUBLIC_` variable. The `.gitignore` file excludes `.env*` files.
 
+Use a Paystack test secret key (`sk_test_...`) for testing or a live secret key (`sk_live_...`) for production. Configure the Paystack webhook to send `charge.success`, refund, and transfer events to `https://<your-domain>/api/payments/webhook`; Paystack signs webhooks with the secret key. Set `NEXT_PUBLIC_SITE_URL` to a publicly reachable HTTPS origin for checkout; local payment testing requires a public HTTPS tunnel rather than `localhost`. Apply [`supabase/schema.sql`](./supabase/schema.sql) before enabling payments. Each studio must have a Paystack subaccount and settlement details configured by Booka.
+
+### Paystack sandbox test checklist
+
+Run the local helper tests with `pnpm test:paystack`. They mock network requests and do not require a Paystack key.
+
+For an end-to-end check, use only Paystack test-mode credentials and test accounts:
+
+1. Put the test secret key in `.env.local` as `PAYSTACK_SECRET_KEY`; do not paste it into chat, logs, screenshots, or source control.
+2. Set `NEXT_PUBLIC_SITE_URL` to a publicly reachable HTTPS development tunnel. Configure a matching Paystack test subaccount and test-mode webhook URL at `<tunnel-url>/api/payments/webhook`.
+3. Use only payment details supplied by Paystack for test mode. Confirm that checkout completes, then verify the booking is marked paid only after the signed `charge.success` webhook is processed.
+4. Replay the same signed webhook and confirm it does not create a duplicate booking or payment. Confirm an abandoned/failed checkout does not mark a booking paid.
+5. Test a balance payment and an admin refund using test-mode data; verify the result in Booka and Paystack's test dashboard. Do not test with a live key, live subaccount, or real customer payment details.
+
 Browser Supabase sessions are stored in browser storage rather than request cookies to avoid oversized Vercel request headers. After upgrading from a cookie-based deployment, clear the site's existing cookies once and sign in again.
 
 ### Automated balance-payment reminders
 
-The app sends a Paystack balance link by ZeptoMail SMTP when a deposit-paid appointment with an outstanding balance is within 24 hours. The customer must have a valid email address and the studio must have a Paystack settlement subaccount. App SMTP settings are separate from Supabase Auth SMTP settings. Set the variables above in Vercel using the SMTP server, port, username, SMTP token, and verified sender from ZeptoMail. Set a strong `CRON_SECRET` in Vercel as well. Payment initialization remains restricted to Paystack sandbox keys (`sk_test_`).
+The app sends a Paystack balance link by ZeptoMail SMTP when a deposit-paid appointment with an outstanding balance is within 24 hours. The customer must have a valid email address and the studio must have a Paystack subaccount configured. App SMTP settings are separate from Supabase Auth SMTP settings. Set the variables above in Vercel using the SMTP server, port, username, SMTP token, and verified sender from ZeptoMail. Set a strong `CRON_SECRET` in Vercel as well.
 
 For an existing Supabase project that already has the balance-payment columns and RPCs, run [`supabase/balance-reminders.sql`](./supabase/balance-reminders.sql) in the SQL Editor. If the balance-payment schema has not been applied yet, apply those balance-payment changes first; do not rerun the full schema just for reminders.
 
@@ -90,6 +104,14 @@ select cron.schedule(
 
 This Supabase schedule works with Vercel Hobby and checks every five minutes. It may send a reminder up to five minutes after the 24-hour point. Run the schedule statement once; keep the URL and secret only in Vault and deployment environment settings.
 
+### Booking alerts and client cancellations
+
+The customer receives a booking confirmation email with a signed cancellation link. Clients can cancel before the cutoff configured in the business's cancellation policy; cancellations update the appointment status and notify the owner in-app and by email according to the owner's **Communication & Alerts** settings. Owner SMS alerts are temporarily unavailable. Cancelling does not automatically refund a deposit.
+
+Email delivery uses the ZeptoMail SMTP variables above.
+
+For an existing Supabase project, run the updated [`supabase/schema.sql`](./supabase/schema.sql) in the SQL Editor before deploying these features. It adds the `Cancelled` appointment status, per-item available appointment times, and an idempotency flag for booking notifications.
+
 ### Set up Supabase
 
 1. In your Supabase project, open **SQL Editor**.
@@ -115,7 +137,7 @@ pnpm start
 
 ## Project status
 
-The project is in the implementation stage. Core authentication, persistence, dashboard, and booking flows are implemented, but end-to-end testing and production-readiness work remain. Before serving real users, verify the deployed Supabase schema and policies, test the complete user flows, review security and accessibility, and configure production email, monitoring, and backups. Payment processing is currently limited to Paystack sandbox mode.
+The project is in the implementation stage. Core authentication, persistence, dashboard, and booking flows are implemented, but end-to-end testing and production-readiness work remain. Before serving real users, verify the deployed Supabase schema and policies, test the complete user flows, review security and accessibility, and configure production email, monitoring, and backups. Paystack payments require configured test/live credentials, studio subaccounts, and a working webhook endpoint before use.
 
 ## Documentation
 

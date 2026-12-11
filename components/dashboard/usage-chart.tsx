@@ -341,7 +341,7 @@ export function UsageChart({ appointments }: { appointments: Appointment[] }) {
           </p>
 
           <div className="mt-5 border-t border-white/10 pt-4">
-            <p className="text-xs text-white/45">Paid with Paystack</p>
+            <p className="text-xs text-white/45">Paid via Paystack</p>
             <p className="mt-1 text-lg font-semibold text-[#efb49f]">{paidBookings}</p>
           </div>
 

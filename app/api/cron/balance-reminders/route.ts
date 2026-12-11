@@ -1,6 +1,10 @@
 import { timingSafeEqual } from 'node:crypto'
 import { createClient } from '@supabase/supabase-js'
 import nodemailer from 'nodemailer'
+import {
+  getPaystackCheckoutUrl,
+  paystackRequest,
+} from '@/lib/paystack'
 
 export const runtime = 'nodejs'
 
@@ -15,7 +19,7 @@ type BalanceReminder = {
   amountKobo: number
   reference: string
   paymentUrl: string | null
-  subaccount: string
+  subaccountCode: string
   platformFeePercent: number
   feeBearer: 'account' | 'subaccount'
 }
@@ -48,7 +52,8 @@ function parseReminder(value: unknown): BalanceReminder | null {
     amountKobo <= 0 ||
     typeof value.reference !== 'string' ||
     !(value.payment_url === null || typeof value.payment_url === 'string') ||
-    typeof value.subaccount !== 'string' ||
+    typeof value.paystack_subaccount_code !== 'string' ||
+    !value.paystack_subaccount_code.trim() ||
     !Number.isFinite(platformFeePercent) ||
     platformFeePercent < 0 ||
     platformFeePercent > 100 ||
@@ -68,7 +73,7 @@ function parseReminder(value: unknown): BalanceReminder | null {
     amountKobo,
     reference: value.reference,
     paymentUrl: value.payment_url,
-    subaccount: value.subaccount,
+    subaccountCode: value.paystack_subaccount_code,
     platformFeePercent,
     feeBearer: value.fee_bearer,
   }
@@ -94,91 +99,58 @@ function formatAppointmentDate(value: string) {
   }).format(new Date(Date.UTC(Number(year), Number(month) - 1, Number(day), 12)))
 }
 
-function getPaystackUrl(value: string) {
-  let url: URL
-  try {
-    url = new URL(value)
-  } catch {
-    throw new Error('Paystack returned an invalid payment link.')
-  }
-  if (
-    url.protocol !== 'https:' ||
-    url.hostname !== 'checkout.paystack.com' ||
-    url.username ||
-    url.password
-  ) {
-    throw new Error('Paystack returned an unsupported payment link.')
-  }
-  return url.toString()
-}
-
 async function createBalancePaymentLink(
   reminder: BalanceReminder,
-  paystackSecret: string,
   siteUrl: string,
   savePaymentUrl: (reminder: BalanceReminder, paymentUrl: string) => Promise<void>
 ) {
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(reminder.clientEmail)) {
     throw new Error('The booking is missing a valid customer email address.')
   }
-  if (reminder.paymentUrl) return getPaystackUrl(reminder.paymentUrl)
-  if (!reminder.subaccount.trim()) {
-    throw new Error('The booking is missing a settlement account.')
+  if (reminder.paymentUrl) {
+    try {
+      return getPaystackCheckoutUrl(reminder.paymentUrl)
+    } catch {
+      console.warn('Replacing a legacy non-Paystack balance payment link.')
+    }
   }
 
   const site = new URL(siteUrl)
-  const transactionCharge = Math.round(reminder.amountKobo * reminder.platformFeePercent / 100)
-  let response: Response
-  try {
-    response = await fetch('https://api.paystack.co/transaction/initialize', {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${paystackSecret}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        email: reminder.clientEmail,
-        amount: reminder.amountKobo,
-        currency: 'NGN',
-        reference: reminder.reference,
-        subaccount: reminder.subaccount,
-        ...(transactionCharge > 0 ? { transaction_charge: transactionCharge } : {}),
-        bearer: reminder.feeBearer,
-        callback_url: `${site.origin}/${encodeURIComponent(reminder.slug)}?balance_reference=${encodeURIComponent(reminder.reference)}`,
-        metadata: {
-          booka_balance: {
-            booking_id: reminder.bookingId,
-            balance_due_kobo: reminder.amountKobo,
-          },
-        },
-      }),
-      cache: 'no-store',
-      signal: AbortSignal.timeout(10000),
-    })
-  } catch {
-    throw new Error('Could not connect to Paystack.')
+  if (['localhost', '127.0.0.1', '::1'].includes(site.hostname)) {
+    throw new Error('Paystack checkout requires a publicly reachable site URL.')
   }
-
+  const successUrl = new URL(`/${encodeURIComponent(reminder.slug)}`, site)
+  successUrl.searchParams.set('balance_reference', reminder.reference)
   let result: unknown
-  try {
-    result = await response.json()
-  } catch {
-    throw new Error('Paystack returned an invalid response.')
-  }
-  if (
-    !response.ok ||
-    !isRecord(result) ||
-    result.status !== true ||
-    !isRecord(result.data) ||
-    typeof result.data.authorization_url !== 'string'
-  ) {
-    const message = isRecord(result) && typeof result.message === 'string'
-      ? result.message
-      : 'Could not initialize the balance payment.'
-    throw new Error(message)
-  }
+  result = await paystackRequest('/transaction/initialize', {
+    method: 'POST',
+    body: {
+      email: reminder.clientEmail,
+      amount: reminder.amountKobo,
+      currency: 'NGN',
+      reference: reminder.reference,
+      subaccount: reminder.subaccountCode,
+      ...(reminder.platformFeePercent > 0
+        ? { transaction_charge: Math.round(reminder.amountKobo * reminder.platformFeePercent / 100) }
+        : {}),
+      bearer: reminder.feeBearer,
+      callback_url: successUrl.toString(),
+      metadata: {
+        booka_balance: {
+          booking_id: reminder.bookingId,
+          balance_due_kobo: reminder.amountKobo,
+        },
+      },
+    },
+  })
 
-  const paymentUrl = getPaystackUrl(result.data.authorization_url)
+  if (!isRecord(result) || result.status !== true || !isRecord(result.data)) {
+    throw new Error('Paystack returned an invalid checkout response.')
+  }
+  const paymentUrl = getPaystackCheckoutUrl(result.data.authorization_url)
+  if (result.data.reference !== reminder.reference) {
+    throw new Error('Paystack returned a mismatched payment reference.')
+  }
   await savePaymentUrl(reminder, paymentUrl)
 
   return paymentUrl
@@ -244,6 +216,7 @@ export async function GET(request: Request) {
     !supabaseUrl?.trim() ||
     !serviceRoleKey?.trim() ||
     !paystackSecret?.trim() ||
+    !/^sk_(test|live)_[A-Za-z0-9]+$/.test(paystackSecret) ||
     !smtpUser?.trim() ||
     !smtpPassword?.trim() ||
     !smtpFrom?.trim() ||
@@ -255,7 +228,9 @@ export async function GET(request: Request) {
     if (!cronSecret?.trim()) missingConfiguration.push('CRON_SECRET')
     if (!supabaseUrl?.trim()) missingConfiguration.push('NEXT_PUBLIC_SUPABASE_URL')
     if (!serviceRoleKey?.trim()) missingConfiguration.push('SUPABASE_SERVICE_ROLE_KEY')
-    if (!paystackSecret?.trim()) missingConfiguration.push('PAYSTACK_SECRET_KEY')
+    if (!paystackSecret?.trim() || !/^sk_(test|live)_[A-Za-z0-9]+$/.test(paystackSecret)) {
+      missingConfiguration.push('PAYSTACK_SECRET_KEY')
+    }
     if (!smtpUser?.trim()) missingConfiguration.push('ZEPTOMAIL_SMTP_USER')
     if (!smtpPassword?.trim()) missingConfiguration.push('ZEPTOMAIL_SMTP_PASSWORD')
     if (!smtpFrom?.trim()) missingConfiguration.push('ZEPTOMAIL_SMTP_FROM')
@@ -270,15 +245,13 @@ export async function GET(request: Request) {
   if (!isAuthorized(request, cronSecret)) {
     return Response.json({ error: 'Unauthorized.' }, { status: 401 })
   }
-  if (!paystackSecret.startsWith('sk_test_')) {
-    return Response.json({ error: 'Only Paystack sandbox balance payments are enabled.' }, { status: 503 })
-  }
-
   const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || new URL(request.url).origin
   const supabase = createClient(supabaseUrl, serviceRoleKey, {
     auth: { autoRefreshToken: false, persistSession: false },
   })
-  const { data, error } = await supabase.rpc('claim_due_booking_balance_reminders', { p_limit: 10 })
+  const { data, error } = await supabase.rpc('claim_due_booking_balance_reminders', {
+    p_limit: 10,
+  })
   if (error) {
     console.error('Could not claim due booking balance reminders:', error.message)
     return Response.json({ error: 'Could not load due balance reminders.' }, { status: 500 })
@@ -302,7 +275,7 @@ export async function GET(request: Request) {
       .from('appointments')
       .update({ balance_payment_url: paymentUrl })
       .eq('id', reminder.bookingId)
-      .eq('balance_paystack_reference', reminder.reference)
+      .eq('balance_payment_reference', reminder.reference)
       .eq('balance_payment_status', 'pending')
       .select('id')
       .maybeSingle()
@@ -324,7 +297,7 @@ export async function GET(request: Request) {
     }
 
     try {
-      const paymentUrl = await createBalancePaymentLink(reminder, paystackSecret, siteUrl, savePaymentUrl)
+      const paymentUrl = await createBalancePaymentLink(reminder, siteUrl, savePaymentUrl)
       await sendBalanceReminder(transporter, smtpFrom, reminder, paymentUrl)
       const { data: completed, error: completeError } = await supabase.rpc(
         'complete_booking_balance_reminder',

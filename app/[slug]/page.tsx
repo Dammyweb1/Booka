@@ -5,6 +5,7 @@ import { useParams, useRouter } from 'next/navigation'
 import Link from 'next/link'
 import {
   CalendarDays,
+  ArrowLeft,
   Check,
   CheckCircle2,
   ChevronLeft,
@@ -26,6 +27,7 @@ import { Footer } from '@/components/navigation/footer'
 import { createSupabaseClient } from '@/lib/supabase'
 import { Service, ServiceAddon, BusinessSettings } from '@/types'
 import { cn } from '@/lib/utils'
+import { formatTimeSlot } from '@/lib/booking-time-slots'
 
 type BookableAddon = ServiceAddon & {
   serviceId: string
@@ -75,6 +77,8 @@ export default function BusinessBookingPage() {
   const [bookingError, setBookingError] = useState('')
   const [isSubmittingBooking, setIsSubmittingBooking] = useState(false)
   const [isVerifyingPayment, setIsVerifyingPayment] = useState(false)
+  const [paymentConfirmationPending, setPaymentConfirmationPending] = useState(false)
+  const [bookingStep, setBookingStep] = useState<1 | 2 | 3>(1)
 
   // Booking selections
   const [selectedAddonKeys, setSelectedAddonKeys] = useState<string[]>([])
@@ -97,6 +101,8 @@ export default function BusinessBookingPage() {
   const [confirmedBookingId, setConfirmedBookingId] = useState('')
   const [bookingStatus, setBookingStatus] = useState<'Confirmed' | 'Pending'>('Confirmed')
   const [confirmedBooking, setConfirmedBooking] = useState<ConfirmedBooking | null>(null)
+  const [cancellationUrl, setCancellationUrl] = useState<string | null>(null)
+  const [notificationWarning, setNotificationWarning] = useState('')
 
   useEffect(() => {
     let active = true
@@ -139,6 +145,7 @@ export default function BusinessBookingPage() {
               name: string
               price: number
               duration_minutes: number
+              available_time_slots: string[]
               is_active: boolean
             }>
           }>
@@ -165,6 +172,7 @@ export default function BusinessBookingPage() {
                 name: addon.name,
                 price: addon.price,
                 durationMinutes: addon.duration_minutes,
+                availableTimeSlots: addon.available_time_slots ?? [],
                 isActive: addon.is_active,
               })),
           }))
@@ -182,7 +190,6 @@ export default function BusinessBookingPage() {
           currency: result.currency,
           autoConfirm: result.auto_confirm,
           emailAlerts: true,
-          smsAlerts: true,
           cancellationWindow: '',
         })
         setServices(loadedServices)
@@ -202,31 +209,59 @@ export default function BusinessBookingPage() {
   useEffect(() => {
     const url = new URL(window.location.href)
     const balanceReference = url.searchParams.get('balance_reference')
-    const reference = url.searchParams.get('reference') || url.searchParams.get('trxref')
+    const reference = url.searchParams.get('payment_reference')
+    if (url.searchParams.get('payment_cancelled') === '1') {
+      setBookingError('Payment was canceled. You can try booking again whenever you are ready.')
+      url.searchParams.delete('payment_cancelled')
+      window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`)
+    }
     if (!reference && !balanceReference) return
 
     let active = true
     setIsVerifyingPayment(true)
+    setPaymentConfirmationPending(false)
     setBookingError('')
 
     void (async () => {
       try {
-        const response = await fetch(
-          balanceReference ? '/api/payments/balance/verify' : '/api/payments/verify',
-          {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ reference: balanceReference ?? reference }),
-          }
-        )
-        const result = await response.json() as {
-          error?: string
-          booking?: ConfirmedBooking
-        }
-        if (!response.ok || !result.booking) {
-          throw new Error(result.error || 'Could not verify the Paystack payment.')
+          let result: {
+            error?: string
+            pending?: boolean
+            booking?: ConfirmedBooking
+            cancellationUrl?: string | null
+            ownerAlertFailed?: boolean
+            customerEmailFailed?: boolean
+          } = {}
+          let confirmed = false
+          for (let attempt = 0; attempt < 20; attempt += 1) {
+            const response = await fetch(
+              balanceReference ? '/api/payments/balance/verify' : '/api/payments/verify',
+              {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ reference: balanceReference ?? reference }),
+              }
+            )
+            result = await response.json() as typeof result
+            if (response.status === 202 && result.pending) {
+              if (attempt < 19) {
+                await new Promise((resolve) => window.setTimeout(resolve, 2000))
+                continue
+              }
+              if (active) {
+                setPaymentConfirmationPending(true)
+                setBookingError('Paystack is still confirming your payment. Your booking will appear here after the webhook arrives. Do not pay again.')
+              }
+              return
+            }
+            if (!response.ok || !result.booking) {
+              throw new Error(result.error || 'Could not verify the Paystack payment.')
+            }
+            confirmed = true
+            break
         }
         if (!active) return
+          if (!confirmed || !result.booking) return
 
         setConfirmedBooking(result.booking)
         setConfirmedBookingId(result.booking.id)
@@ -234,18 +269,20 @@ export default function BusinessBookingPage() {
         setCustomerName(result.booking.client_name)
         setCustomerPhone(result.booking.client_phone)
         setCustomerEmail(result.booking.client_email)
+        setCancellationUrl(result.cancellationUrl ?? null)
+        setNotificationWarning([
+          result.ownerAlertFailed ? 'The business may not have received an automatic alert. Please contact them directly to confirm.' : '',
+          result.customerEmailFailed ? 'We could not send your confirmation email. Keep this page for your booking details.' : '',
+        ].filter(Boolean).join(' '))
         setBookingConfirmed(true)
         url.searchParams.delete('balance_reference')
-        url.searchParams.delete('reference')
-        url.searchParams.delete('trxref')
+        url.searchParams.delete('payment_reference')
+        url.searchParams.delete('checkout_id')
         window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`)
       } catch (error) {
         if (active) {
+          setPaymentConfirmationPending(true)
           setBookingError(error instanceof Error ? error.message : 'Could not verify the Paystack payment.')
-          url.searchParams.delete('balance_reference')
-          url.searchParams.delete('reference')
-          url.searchParams.delete('trxref')
-          window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`)
         }
       } finally {
         if (active) setIsVerifyingPayment(false)
@@ -288,13 +325,6 @@ export default function BusinessBookingPage() {
     calendarMonth.getFullYear() === today.getFullYear() &&
     calendarMonth.getMonth() === today.getMonth()
 
-  // Available time slots grouped by period
-  const timeSlots = [
-    { period: 'Morning', slots: ['09:00 AM', '10:15 AM', '11:30 AM'] },
-    { period: 'Afternoon', slots: ['01:00 PM', '02:30 PM', '03:45 PM'] },
-    { period: 'Evening', slots: ['05:00 PM', '06:15 PM', '07:30 PM'] },
-  ]
-
   // Filter services by category
   const categories = ['All', ...Array.from(new Set(services.map((s) => s.category)))]
   const filteredServices =
@@ -313,6 +343,37 @@ export default function BusinessBookingPage() {
   const selectedAddons = bookableAddons.filter((addon) =>
     selectedAddonKeys.includes(JSON.stringify([addon.serviceId, addon.id]))
   )
+  const availableTimeSlots = selectedAddons.length > 0
+    ? selectedAddons
+      .slice(1)
+      .reduce(
+        (available, addon) => available.filter((time) => addon.availableTimeSlots.includes(time)),
+        [...selectedAddons[0].availableTimeSlots]
+      )
+      .sort()
+    : []
+  const availableTimeSlotKey = availableTimeSlots.join('|')
+  const timeSlots = [
+    { period: 'Morning', slots: availableTimeSlots.filter((time) => Number(time.slice(0, 2)) < 12) },
+    { period: 'Afternoon', slots: availableTimeSlots.filter((time) => {
+      const hour = Number(time.slice(0, 2))
+      return hour >= 12 && hour < 17
+    }) },
+    { period: 'Evening', slots: availableTimeSlots.filter((time) => Number(time.slice(0, 2)) >= 17) },
+  ]
+    .filter((group) => group.slots.length > 0)
+    .map((group) => ({ ...group, slots: group.slots.map(formatTimeSlot) }))
+
+  useEffect(() => {
+    if (selectedAddons.length === 0) return
+    const slots = availableTimeSlotKey ? availableTimeSlotKey.split('|').map(formatTimeSlot) : []
+    if (slots.length === 0) {
+      if (selectedTimeSlot) setSelectedTimeSlot('')
+      return
+    }
+    if (!slots.includes(selectedTimeSlot)) setSelectedTimeSlot(slots[0])
+  }, [availableTimeSlotKey, selectedAddons.length, selectedTimeSlot])
+
   const totalServicePrice = selectedAddons.reduce((total, addon) => total + addon.price, 0)
   const totalDuration = selectedAddons.reduce((total, addon) => total + addon.durationMinutes, 0)
   const depositPaidKobo = totalServicePrice * 30
@@ -331,7 +392,15 @@ export default function BusinessBookingPage() {
 
   const handleBookingSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!businessSettings || !customerName || !customerPhone || !customerEmail || selectedAddons.length === 0) return
+    if (
+      !businessSettings ||
+      !customerName ||
+      !customerPhone ||
+      !customerEmail ||
+      selectedAddons.length === 0 ||
+      !selectedTimeSlot ||
+      !timeSlots.some((group) => group.slots.includes(selectedTimeSlot))
+    ) return
     setBookingError('')
     setIsSubmittingBooking(true)
     try {
@@ -366,14 +435,26 @@ export default function BusinessBookingPage() {
 
   const handleResetBooking = () => {
     setBookingConfirmed(false)
+    setBookingStep(1)
     setConfirmedBooking(null)
     setConfirmedBookingId('')
+    setCancellationUrl(null)
+    setNotificationWarning('')
     setBookingError('')
     setCustomerName('')
     setCustomerPhone('')
     setCustomerEmail('')
     setCustomerNotes('')
     setSelectedAddonKeys([])
+  }
+
+  const navigateBookingStep = (step: 1 | 2 | 3) => {
+    setBookingError('')
+    setBookingStep(step)
+    document.getElementById('booking-flow')?.scrollIntoView({
+      behavior: 'smooth',
+      block: 'start',
+    })
   }
 
   if (isLoadingBusiness) {
@@ -453,11 +534,27 @@ export default function BusinessBookingPage() {
         {/* ============================================================== */}
         {isVerifyingPayment ? (
           <div className="mx-auto mt-12 max-w-xl rounded-[28px] border border-[#e5ddd4] bg-[#fffdf9] p-8 text-center shadow-lg">
-            <p className="text-sm font-semibold text-[#1e1c1a]">Verifying your Paystack payment…</p>
-            <p className="mt-2 text-xs text-[#756f69]">Please keep this page open while we confirm your booking.</p>
+            <p className="text-sm font-semibold text-[#1e1c1a]">Confirming your Paystack payment…</p>
+            <p className="mt-2 text-xs text-[#756f69]">Please keep this page open while Paystack confirms your booking.</p>
+          </div>
+        ) : paymentConfirmationPending ? (
+          <div className="mx-auto mt-12 max-w-xl rounded-[28px] border border-[#e5ddd4] bg-[#fffdf9] p-8 text-center shadow-lg">
+            <p className="text-sm font-semibold text-[#1e1c1a]">Payment confirmation is pending</p>
+            <p role="status" className="mt-2 text-xs text-[#756f69]">{bookingError}</p>
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="mt-5 rounded-full bg-[#1e1c1a] px-5 py-3 text-xs font-semibold text-white"
+            >
+              Check again
+            </button>
           </div>
         ) : !bookingConfirmed ? (
-          <form onSubmit={handleBookingSubmit} className="mt-10 grid gap-8 lg:grid-cols-[1.55fr_1fr]">
+          <form
+            id="booking-flow"
+            onSubmit={handleBookingSubmit}
+            className="mt-10 grid scroll-mt-24 gap-8 lg:grid-cols-[1.55fr_1fr]"
+          >
             {bookingError && (
               <p role="alert" className="rounded-xl bg-[#fff0eb] px-4 py-3 text-sm text-[#a9432e] lg:col-span-2">
                 {bookingError}
@@ -466,6 +563,7 @@ export default function BusinessBookingPage() {
             {/* LEFT COLUMN: SERVICE MENU, DATE, TIME, CONTACT DETAILS */}
             <div className="space-y-8">
               {/* STEP 1: SERVICE SELECTION */}
+              {bookingStep === 1 && (
               <div className="rounded-[28px] border border-[#e5ddd4] bg-[#fffdf9] p-6 md:p-8 shadow-sm">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#eee7df] pb-5">
                   <div>
@@ -562,9 +660,22 @@ export default function BusinessBookingPage() {
                     </p>
                   )}
                 </div>
+                <div className="mt-7 flex items-center justify-between gap-4 border-t border-[#eee7df] pt-5">
+                  <span className="text-xs font-medium text-[#8c847c]">Step 1 of 3</span>
+                  <button
+                    type="button"
+                    disabled={selectedAddons.length === 0 || availableTimeSlots.length === 0}
+                    onClick={() => navigateBookingStep(2)}
+                    className="inline-flex items-center gap-2 rounded-full bg-[#211f1c] px-5 py-3 text-xs font-semibold text-white transition hover:bg-[#d46b4f] disabled:cursor-not-allowed disabled:opacity-45"
+                  >
+                    Next: schedule <ArrowRight size={14} />
+                  </button>
+                </div>
               </div>
+              )}
 
               {/* STEP 2: DATE & TIME SELECTION */}
+              {bookingStep === 2 && (
               <div className="rounded-[28px] border border-[#e5ddd4] bg-[#fffdf9] p-6 md:p-8 shadow-sm">
                 <span className="eyebrow text-[#d46b4f]">Step 02 / Schedule</span>
                 <h2 className="mt-1 text-2xl font-semibold tracking-[-0.03em]">Choose a date & time</h2>
@@ -653,7 +764,7 @@ export default function BusinessBookingPage() {
 
                 {/* Grouped Time Slots */}
                 <div className="mt-8 space-y-5">
-                  {timeSlots.map(({ period, slots }) => (
+                  {timeSlots.length > 0 ? timeSlots.map(({ period, slots }) => (
                     <div key={period}>
                       <p className="text-[11px] font-semibold uppercase tracking-wider text-[#8c847c]">
                         {period} Slots
@@ -680,11 +791,37 @@ export default function BusinessBookingPage() {
                         })}
                       </div>
                     </div>
-                  ))}
+                  )) : (
+                    <p className="rounded-xl border border-dashed border-[#ded8cf] px-4 py-3 text-xs leading-5 text-[#8c847c]">
+                      {selectedAddons.length > 0
+                        ? 'The selected items have no shared appointment times. Choose a different combination or contact the business.'
+                        : 'Choose one or more items to see their available appointment times.'}
+                    </p>
+                  )}
+                </div>
+                <div className="mt-7 flex items-center justify-between gap-3 border-t border-[#eee7df] pt-5">
+                  <button
+                    type="button"
+                    onClick={() => navigateBookingStep(1)}
+                    className="inline-flex items-center gap-2 rounded-full border border-[#ded8cf] px-4 py-3 text-xs font-semibold text-[#514a44] transition hover:bg-[#f5f1eb]"
+                  >
+                    <ArrowLeft size={14} /> Back to items
+                  </button>
+                  <span className="hidden text-xs font-medium text-[#8c847c] sm:inline">Step 2 of 3</span>
+                  <button
+                    type="button"
+                    disabled={!selectedDateIso || !timeSlots.some((group) => group.slots.includes(selectedTimeSlot))}
+                    onClick={() => navigateBookingStep(3)}
+                    className="inline-flex items-center gap-2 rounded-full bg-[#211f1c] px-5 py-3 text-xs font-semibold text-white transition hover:bg-[#d46b4f] disabled:cursor-not-allowed disabled:opacity-45"
+                  >
+                    Next: your details <ArrowRight size={14} />
+                  </button>
                 </div>
               </div>
+              )}
 
               {/* STEP 3: CLIENT CONTACT INFO */}
+              {bookingStep === 3 && (
               <div className="rounded-[28px] border border-[#e5ddd4] bg-[#fffdf9] p-6 md:p-8 shadow-sm">
                 <span className="eyebrow text-[#d46b4f]">Step 03 / Your Details</span>
                 <h2 className="mt-1 text-2xl font-semibold tracking-[-0.03em]">Who is this reservation for?</h2>
@@ -733,7 +870,18 @@ export default function BusinessBookingPage() {
                     />
                   </label>
                 </div>
+                <div className="mt-7 flex items-center justify-between gap-4 border-t border-[#eee7df] pt-5">
+                  <button
+                    type="button"
+                    onClick={() => navigateBookingStep(2)}
+                    className="inline-flex items-center gap-2 rounded-full border border-[#ded8cf] px-4 py-3 text-xs font-semibold text-[#514a44] transition hover:bg-[#f5f1eb]"
+                  >
+                    <ArrowLeft size={14} /> Back to schedule
+                  </button>
+                  <span className="text-xs font-medium text-[#8c847c]">Step 3 of 3</span>
+                </div>
               </div>
+              )}
             </div>
 
             {/* RIGHT COLUMN: STICKY CLASSIC RESERVATION SLIP */}
@@ -823,19 +971,30 @@ export default function BusinessBookingPage() {
                   </p>
                   <p className="flex items-center gap-2">
                     <CheckCircle2 size={13} className="text-[#528361] shrink-0" />
-                    <span>Contact the business directly about changes to your booking</span>
+                    <span>Use the cancellation link on your receipt or confirmation email to cancel before the policy cutoff</span>
                   </p>
                 </div>
 
                 {/* Action CTA */}
-                <button
-                  type="submit"
-                  disabled={isSubmittingBooking || selectedAddons.length === 0}
-                  className="mt-6 w-full inline-flex items-center justify-center gap-2 rounded-full bg-[#1e1c1a] py-4 text-sm font-semibold text-white shadow-md transition hover:bg-[#d46b4f] hover:shadow-lg disabled:cursor-not-allowed disabled:opacity-50"
-                >
-                  {isSubmittingBooking ? 'Opening Paystack…' : `Pay 30% Deposit · ${formatNairaKobo(depositPaidKobo)}`}
-                  {!isSubmittingBooking && <ArrowRight size={16} />}
-                </button>
+                {bookingStep === 3 ? (
+                  <button
+                    type="submit"
+                    disabled={
+                      isSubmittingBooking ||
+                      selectedAddons.length === 0 ||
+                      !selectedTimeSlot ||
+                      !timeSlots.some((group) => group.slots.includes(selectedTimeSlot))
+                    }
+                    className="mt-6 w-full inline-flex items-center justify-center gap-2 rounded-full bg-[#1e1c1a] py-4 text-sm font-semibold text-white shadow-md transition hover:bg-[#d46b4f] hover:shadow-lg disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    {isSubmittingBooking ? 'Opening Paystack…' : `Pay 30% Deposit · ${formatNairaKobo(depositPaidKobo)}`}
+                    {!isSubmittingBooking && <ArrowRight size={16} />}
+                  </button>
+                ) : (
+                  <p className="mt-6 rounded-xl bg-[#f8f5f0] px-4 py-3 text-center text-xs text-[#756f69]">
+                    Continue through the steps to confirm your booking.
+                  </p>
+                )}
               </div>
             </div>
           </form>
@@ -859,6 +1018,11 @@ export default function BusinessBookingPage() {
               <p className="mt-2 text-sm text-[#756f69]">
                 Your booking details are available to <strong>{businessSettings.businessName}</strong>.
               </p>
+              {notificationWarning && (
+                <p role="status" className="mt-4 rounded-xl bg-[#fff5e8] px-4 py-3 text-left text-xs leading-5 text-[#8a642c]">
+                  {notificationWarning}
+                </p>
+              )}
 
               {/* Receipt Ticket Box */}
               <div className="mt-8 rounded-2xl border border-[#eee7df] bg-[#fbfaf7] p-6 text-left space-y-3.5 text-xs">
@@ -899,6 +1063,19 @@ export default function BusinessBookingPage() {
                     {confirmedBooking?.appointment_date || selectedDateObj.fullDateString} at {confirmedBooking?.appointment_time || selectedTimeSlot}
                   </span>
                 </div>
+                {cancellationUrl && (
+                  <div className="border-t border-[#eee7df] pt-3">
+                    <a
+                      href={cancellationUrl}
+                      className="inline-flex w-full items-center justify-center rounded-full border border-[#d46b4f] px-4 py-2.5 text-xs font-semibold text-[#d46b4f] transition hover:bg-[#fff0eb]"
+                    >
+                      Cancel this booking
+                    </a>
+                    <p className="mt-2 text-center text-[10px] leading-4 text-[#8c847c]">
+                      Online cancellation closes at the policy cutoff. Deposits are not automatically refunded.
+                    </p>
+                  </div>
+                )}
 
                 <div className="flex justify-between">
                   <span className="text-[#8c847c]">Location</span>

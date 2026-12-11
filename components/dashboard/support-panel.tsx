@@ -1,7 +1,7 @@
 'use client'
 
-import { useCallback, useEffect, useState } from 'react'
-import { LifeBuoy, MessageCircle, RefreshCw } from 'lucide-react'
+import { FormEvent, useCallback, useEffect, useState } from 'react'
+import { CheckCircle2, LifeBuoy, RefreshCw, X } from 'lucide-react'
 import { createSupabaseClient } from '@/lib/supabase'
 
 type TicketStatus = 'open' | 'in_progress' | 'waiting' | 'resolved' | 'closed'
@@ -61,11 +61,13 @@ export function SupportPanel({ refreshSignal }: { refreshSignal?: number }) {
   const [isLoading, setIsLoading] = useState(true)
   const [errorMessage, setErrorMessage] = useState('')
   const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'resolved'>('all')
-
-  const whatsappNumber = process.env.NEXT_PUBLIC_SUPPORT_WHATSAPP?.replace(/[^\d]/g, '')
-  const helpHref = whatsappNumber
-    ? `https://wa.me/${whatsappNumber}?text=${encodeURIComponent('Hi Booka Support, I need help with my studio.')}`
-    : 'mailto:support@usebooka.com?subject=Booka%20Studio%20Support'
+  const [issueModalOpen, setIssueModalOpen] = useState(false)
+  const [issueCategory, setIssueCategory] = useState<TicketCategory>('general')
+  const [issueSubject, setIssueSubject] = useState('')
+  const [issueDetails, setIssueDetails] = useState('')
+  const [isSubmitting, setIsSubmitting] = useState(false)
+  const [issueError, setIssueError] = useState('')
+  const [createdTicketId, setCreatedTicketId] = useState<number | null>(null)
 
   const loadTickets = useCallback(async (showLoader = true) => {
     if (showLoader) setIsLoading(true)
@@ -94,6 +96,39 @@ export function SupportPanel({ refreshSignal }: { refreshSignal?: number }) {
 
   const openCount = tickets.filter((t) => !['resolved', 'closed'].includes(t.status)).length
 
+  const openIssueModal = () => {
+    setIssueCategory('general')
+    setIssueSubject('')
+    setIssueDetails('')
+    setIssueError('')
+    setCreatedTicketId(null)
+    setIssueModalOpen(true)
+  }
+
+  const submitIssue = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    setIsSubmitting(true)
+    setIssueError('')
+
+    try {
+      const supabase = createSupabaseClient()
+      const { data: ticketId, error } = await supabase.rpc('owner_create_support_ticket', {
+        p_subject: issueSubject.trim(),
+        p_description: issueDetails.trim(),
+        p_category: issueCategory,
+        p_priority: 'normal',
+      })
+
+      if (error) throw error
+      setCreatedTicketId(Number(ticketId))
+      await loadTickets(false)
+    } catch (error) {
+      setIssueError(error instanceof Error ? error.message : 'Could not submit your issue.')
+    } finally {
+      setIsSubmitting(false)
+    }
+  }
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col justify-between gap-4 rounded-[28px] border border-[#e5ddd4] bg-[#fffdf9] p-6 shadow-sm sm:flex-row sm:items-center">
@@ -114,15 +149,14 @@ export function SupportPanel({ refreshSignal }: { refreshSignal?: number }) {
           >
             <RefreshCw size={13} /> Refresh
           </button>
-          <a
-            href={helpHref}
-            target={whatsappNumber ? '_blank' : undefined}
-            rel={whatsappNumber ? 'noopener noreferrer' : undefined}
-            className="inline-flex items-center gap-1.5 rounded-full bg-[#1e1c1a] px-5 py-2.5 text-xs font-semibold text-white transition hover:bg-[#d46b4f]"
+          <button
+            type="button"
+            onClick={openIssueModal}
+            className="inline-flex items-center gap-1.5 rounded-full bg-[#d46b4f] px-5 py-2.5 text-xs font-semibold text-white transition hover:bg-[#c15e45]"
           >
-            <MessageCircle size={14} />
-            {whatsappNumber ? 'Chat on WhatsApp' : 'Contact Support'}
-          </a>
+            <LifeBuoy size={14} />
+            Report an Issue
+          </button>
         </div>
       </div>
 
@@ -210,6 +244,124 @@ export function SupportPanel({ refreshSignal }: { refreshSignal?: number }) {
               )}
             </article>
           ))}
+        </div>
+      )}
+
+      {issueModalOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="report-support-issue-title"
+          className="fixed inset-0 z-[1100] grid place-items-center bg-black/50 px-4 py-6 backdrop-blur-[2px]"
+          onClick={(event) => {
+            if (event.target === event.currentTarget) setIssueModalOpen(false)
+          }}
+        >
+          <div className="w-full max-w-md rounded-[28px] border border-[#e5ddd4] bg-[#fffdf9] p-6 shadow-2xl">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <span className="eyebrow inline-flex items-center gap-1.5 text-[#d46b4f]">
+                  <LifeBuoy size={12} /> SUPPORT REQUEST
+                </span>
+                <h3 id="report-support-issue-title" className="mt-1 text-lg font-semibold tracking-[-.03em] text-[#1e1c1a]">
+                  Report an Issue
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIssueModalOpen(false)}
+                aria-label="Close modal"
+                className="grid size-8 place-items-center rounded-full text-[#756f69] transition hover:bg-[#f1ece5] hover:text-[#1e1c1a]"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            {createdTicketId !== null ? (
+              <div className="mt-5 space-y-4">
+                <div className="flex items-start gap-3 rounded-2xl border border-[#c7decb] bg-[#e7f2ea] p-4 text-xs text-[#3b6649]">
+                  <CheckCircle2 size={18} className="mt-0.5 shrink-0" />
+                  <div>
+                    <p className="font-semibold">Issue reported (Ticket #{createdTicketId})</p>
+                    <p className="mt-1 leading-relaxed">Our support team received your issue and will follow up here.</p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setIssueModalOpen(false)}
+                  className="w-full rounded-full bg-[#1e1c1a] py-2.5 text-xs font-semibold text-white transition hover:bg-[#d46b4f]"
+                >
+                  Done
+                </button>
+              </div>
+            ) : (
+              <form onSubmit={submitIssue} className="mt-5 space-y-4">
+                {issueError && (
+                  <p role="alert" className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+                    {issueError}
+                  </p>
+                )}
+
+                <label className="block text-xs font-medium text-[#1e1c1a]">
+                  What type of issue?
+                  <select
+                    required
+                    value={issueCategory}
+                    onChange={(event) => setIssueCategory(event.target.value as TicketCategory)}
+                    className="mt-1.5 w-full rounded-xl border border-[#e5ddd4] bg-[#fbfaf7] px-3 py-2.5 text-xs outline-none transition focus:border-[#d46b4f]"
+                  >
+                    {(['general', 'booking', 'payment', 'payout', 'verification', 'account'] as const).map((category) => (
+                      <option key={category} value={category}>{categoryLabels[category]}</option>
+                    ))}
+                  </select>
+                </label>
+
+                <label className="block text-xs font-medium text-[#1e1c1a]">
+                  Issue title
+                  <input
+                    required
+                    minLength={3}
+                    maxLength={160}
+                    value={issueSubject}
+                    onChange={(event) => setIssueSubject(event.target.value)}
+                    placeholder="Brief summary of the issue"
+                    className="mt-1.5 w-full rounded-xl border border-[#e5ddd4] bg-[#fbfaf7] px-3 py-2.5 text-xs outline-none transition focus:border-[#d46b4f]"
+                  />
+                </label>
+
+                <label className="block text-xs font-medium text-[#1e1c1a]">
+                  Details
+                  <textarea
+                    required
+                    minLength={3}
+                    maxLength={5000}
+                    rows={5}
+                    value={issueDetails}
+                    onChange={(event) => setIssueDetails(event.target.value)}
+                    placeholder="Describe what happened and what you expected..."
+                    className="mt-1.5 w-full rounded-xl border border-[#e5ddd4] bg-[#fbfaf7] p-3 text-xs outline-none transition focus:border-[#d46b4f]"
+                  />
+                </label>
+
+                <div className="flex items-center justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setIssueModalOpen(false)}
+                    className="rounded-full border border-[#e5ddd4] px-4 py-2 text-xs font-semibold text-[#756f69] transition hover:text-[#1e1c1a]"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={isSubmitting}
+                    className="rounded-full bg-[#1e1c1a] px-5 py-2 text-xs font-semibold text-white transition hover:bg-[#d46b4f] disabled:opacity-50"
+                  >
+                    {isSubmitting ? 'Sending…' : 'Send to Support'}
+                  </button>
+                </div>
+              </form>
+            )}
+          </div>
         </div>
       )}
     </div>

@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation'
 import { ArrowRight, Check, ChevronLeft, Eye, EyeOff, Scissors, Sparkles, Upload, Wand2 } from 'lucide-react'
 import { Logo } from '@/components/brand/logo'
 import { createSupabaseClient } from '@/lib/supabase'
+import { saveBusinessLogo } from '@/lib/supabase-data'
 import { cn, generateBusinessId, generateUniqueSlug } from '@/lib/utils'
 
 const duplicateEmailMessage = 'This email is already registered. Use another email address or log in to your existing account.'
@@ -146,6 +147,14 @@ export default function OnboardingPage() {
       setStep(2)
       return
     }
+    if (
+      selectedServices.length === 0 ||
+      selectedServices.some((selected) => !serviceOptions.some((option) => option.name === selected))
+    ) {
+      setSubmitError('Choose one or more supported services: Barbing, Spa, or Hair dressing.')
+      setStep(3)
+      return
+    }
 
     setIsSubmitting(true)
     const uniqueId = generateBusinessId()
@@ -204,21 +213,18 @@ export default function OnboardingPage() {
         return
       }
 
+      let needsManualLogoUpload = false
       if (data.session) {
-        if (businessData.logoUrl) {
-          try {
-            const { error: logoError } = await supabase.from('businesses')
-              .update({ logo_url: businessData.logoUrl })
-              .eq('owner_id', data.user.id)
-            if (logoError) throw logoError
-          } catch (error) {
-            const message = error instanceof Error ? error.message : 'unknown error'
-            setSubmitError(`Your account was created, but the logo could not be saved: ${message}`)
-            return
-          }
-        }
+        if (businessData.logoUrl) await saveBusinessLogo(data.user.id, businessData.logoUrl)
         const { error: signOutError } = await supabase.auth.signOut()
         if (signOutError) throw signOutError
+      } else if (businessData.logoUrl) {
+        try {
+          window.localStorage.setItem(`booka:pending-logo:${uniqueId}`, businessData.logoUrl)
+        } catch (error) {
+          console.error('Could not preserve the onboarding logo until login:', error)
+          needsManualLogoUpload = true
+        }
       }
 
       const successMessage = data.user.user_metadata.registration_success_message
@@ -227,7 +233,7 @@ export default function OnboardingPage() {
       }
       setRegistrationMessage(successMessage)
       setConfirmationRequired(!data.session)
-      setLogoNeedsUpload(!data.session && Boolean(businessData.logoUrl))
+      setLogoNeedsUpload(needsManualLogoUpload)
       setBusinessData((current) => ({ ...current, password: '', confirmPassword: '' }))
       setStep(4)
     } catch (error) {
@@ -680,7 +686,7 @@ export default function OnboardingPage() {
               )}
               {logoNeedsUpload && (
                 <p className="mt-3 text-xs leading-5 text-[#8c847c]">
-                  After confirming your email and logging in, upload your logo from Dashboard → Settings.
+                  We couldn&apos;t save your logo for later automatically. After confirming your email and logging in, upload it from Dashboard → Settings.
                 </p>
               )}
               <Link

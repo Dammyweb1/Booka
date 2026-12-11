@@ -56,7 +56,7 @@ export default function AdminHealthPage() {
         <div>
           <p className="text-xs text-[#756f69]">Governance / System health</p>
           <h1 className="mt-3 text-2xl font-medium sm:text-3xl">Webhook health</h1>
-          <p className="mt-1 text-sm text-[#756f69]">Recent Paystack event processing and failures.</p>
+          <p className="mt-1 text-sm text-[#756f69]">Recent Paystack webhook processing and failures.</p>
         </div>
         <button type="button" onClick={() => void loadEvents()} className="inline-flex items-center gap-2 self-start rounded-xl border border-[#ded8cf] bg-white px-3 py-2 text-xs font-medium">
           <RefreshCw className="size-3.5" /> Refresh

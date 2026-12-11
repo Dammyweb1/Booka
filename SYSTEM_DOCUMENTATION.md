@@ -439,7 +439,7 @@ The following decisions still require confirmation:
 4. Can one owner manage multiple businesses?
 5. Will businesses have staff members with separate permissions?
 6. Should customers create accounts or book as guests?
-7. Which notification channels are required: in-app, email, SMS, or all three?
+7. Which notification channels are required: in-app and/or email?
 8. What timezone and currency rules apply per business?
 9. What analytics events and reporting periods are required?
 10. What privacy, retention, and deletion requirements apply?

@@ -15,11 +15,12 @@ import {
   saveServiceAddons,
   setServiceAddonActive,
 } from '@/lib/supabase-data'
-import { Service, ServiceAddon } from '@/types'
+import { BusinessServiceCategory, Service, ServiceAddon } from '@/types'
 import { cn } from '@/lib/utils'
+import { formatTimeSlot, isTimeSlot } from '@/lib/booking-time-slots'
 
 const coreOfferings: Array<{
-  category: Service['category']
+  category: BusinessServiceCategory
   name: string
   description: string
   icon: typeof Scissors
@@ -60,7 +61,7 @@ function formatNaira(amount: number) {
 type ServicesPanelProps = {
   services: Service[]
   businessId: string
-  onAddService: (category: Service['category'], suggestedName?: string) => void
+  onAddService: (category: BusinessServiceCategory, suggestedName?: string) => void
   onEditService: (service: Service) => void
   onDeleteService: (id: string) => void
   onUpdateServiceActive: (serviceId: string, isActive: boolean) => Promise<void>
@@ -82,6 +83,8 @@ export function ServicesPanel({
   const [addonName, setAddonName] = useState('')
   const [addonPrice, setAddonPrice] = useState('')
   const [addonDuration, setAddonDuration] = useState('0')
+  const [addonAvailableTimeSlots, setAddonAvailableTimeSlots] = useState<string[]>([])
+  const [newAddonTimeSlot, setNewAddonTimeSlot] = useState('')
   const [isSavingAddon, setIsSavingAddon] = useState(false)
   const [busyAddonId, setBusyAddonId] = useState<string | null>(null)
   const [busyCategoryId, setBusyCategoryId] = useState<string | null>(null)
@@ -122,6 +125,8 @@ export function ServicesPanel({
     setAddonName(addon?.name ?? '')
     setAddonPrice(addon ? String(addon.price) : '')
     setAddonDuration(addon ? String(addon.durationMinutes) : '0')
+    setAddonAvailableTimeSlots(addon?.availableTimeSlots ?? [])
+    setNewAddonTimeSlot('')
     onError('')
   }
 
@@ -131,6 +136,8 @@ export function ServicesPanel({
     setAddonName('')
     setAddonPrice('')
     setAddonDuration('0')
+    setAddonAvailableTimeSlots([])
+    setNewAddonTimeSlot('')
   }
 
   const handleSaveAddon = async (event: React.FormEvent<HTMLFormElement>) => {
@@ -147,9 +154,13 @@ export function ServicesPanel({
       price <= 0 ||
       !Number.isInteger(durationMinutes) ||
       durationMinutes < 0 ||
-      durationMinutes > 600
+      durationMinutes > 600 ||
+      Boolean(newAddonTimeSlot) ||
+      addonAvailableTimeSlots.length === 0 ||
+      addonAvailableTimeSlots.some((time) => !isTimeSlot(time)) ||
+      new Set(addonAvailableTimeSlots).size !== addonAvailableTimeSlots.length
     ) {
-      onError('Enter an item name, a price greater than zero, and a duration from 0 to 600 minutes.')
+      onError('Enter a valid item name and price, then add a duration and at least one unique available time.')
       return
     }
 
@@ -158,6 +169,7 @@ export function ServicesPanel({
       name,
       price,
       durationMinutes,
+      availableTimeSlots: [...addonAvailableTimeSlots].sort(),
       isActive: addonEditor.addon?.isActive ?? true,
     }
 
@@ -173,6 +185,8 @@ export function ServicesPanel({
       setAddonName('')
       setAddonPrice('')
       setAddonDuration('0')
+      setAddonAvailableTimeSlots([])
+      setNewAddonTimeSlot('')
     } catch (error) {
       onError(error instanceof Error ? error.message : 'Could not save this item.')
     } finally {
@@ -314,7 +328,7 @@ export function ServicesPanel({
                       {addon.name}
                     </p>
                     <p className="mt-0.5 text-[10px] text-[#a39a91]">
-                      {addon.durationMinutes ? `${addon.durationMinutes} min · ` : ''}{formatNaira(addon.price)}
+                      {addon.durationMinutes ? `${addon.durationMinutes} min · ` : ''}{formatNaira(addon.price)} · {addon.availableTimeSlots.length} times
                     </p>
                   </div>
                   <button
@@ -378,13 +392,6 @@ export function ServicesPanel({
               Organize your menu into categories, then add priced items customers can book directly.
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() => onAddService('general')}
-            className="inline-flex shrink-0 items-center justify-center gap-2 rounded-full bg-[#f3efe9] px-5 py-3 text-xs font-semibold text-[#211f1c] transition hover:bg-white"
-          >
-            <Plus size={15} /> Add category
-          </button>
         </div>
       </section>
 
@@ -452,9 +459,9 @@ export function ServicesPanel({
       {customServices.length > 0 && (
         <section>
           <div className="mb-4">
-            <p className="eyebrow text-[#d46b4f]">More from your menu</p>
-            <h2 className="mt-1 text-xl font-semibold tracking-[-.04em] text-[#211f1c]">Additional categories</h2>
-            <p className="mt-1 text-xs text-[#8c847c]">Manage your custom item groups here.</p>
+            <p className="eyebrow text-[#d46b4f]">Existing categories</p>
+            <h2 className="mt-1 text-xl font-semibold tracking-[-.04em] text-[#211f1c]">Previously created categories</h2>
+            <p className="mt-1 text-xs text-[#8c847c]">These existing categories are preserved. New categories are limited to Barbing, Spa, and Hair dressing.</p>
           </div>
           <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
             {customServices.map((service) => {
@@ -468,7 +475,7 @@ export function ServicesPanel({
       <div className="flex items-start gap-3 rounded-2xl border border-[#e5ddd4] bg-[#f8f5f0] p-4 text-xs leading-5 text-[#756f69]">
         <Sparkles size={16} className="mt-0.5 shrink-0 text-[#d46b4f]" />
         <p>
-          <strong className="text-[#302c27]">Build your menu your way.</strong> Categories cannot be booked directly. Add priced items under a category and enable each item to show it on your booking page.
+          <strong className="text-[#302c27]">Build your menu your way.</strong> Categories cannot be booked directly. Add priced items under Barbing, Spa, or Hair dressing, then enable the items you want to show on your booking page.
         </p>
       </div>
 
@@ -478,7 +485,7 @@ export function ServicesPanel({
             role="dialog"
             aria-modal="true"
             aria-labelledby="addon-editor-title"
-            className="w-full max-w-lg rounded-[28px] border border-[#e5ddd4] bg-[#fffdf9] p-6 shadow-2xl sm:p-7"
+            className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-[28px] border border-[#e5ddd4] bg-[#fffdf9] p-6 shadow-2xl sm:p-7"
           >
             <div className="flex items-start justify-between gap-4 border-b border-[#eee7df] pb-4">
               <div>
@@ -537,6 +544,58 @@ export function ServicesPanel({
                     className="mt-2 w-full rounded-xl border border-[#ded8cf] bg-white px-4 py-3 text-sm font-normal text-[#211f1c] outline-none transition focus:border-[#d46b4f]"
                   />
                 </label>
+              </div>
+              <div>
+                <p className="text-xs font-semibold text-[#514a44]">Available appointment times</p>
+                <p className="mt-1 text-[10px] leading-4 text-[#8c847c]">
+                  Customers can choose a time only when it is available for every selected item. Times use your business&apos;s local time.
+                </p>
+                <div className="mt-2 flex gap-2">
+                  <input
+                    type="time"
+                    value={newAddonTimeSlot}
+                    onChange={(event) => setNewAddonTimeSlot(event.target.value)}
+                    aria-label="Choose an available appointment time"
+                    className="min-w-0 flex-1 rounded-xl border border-[#ded8cf] bg-white px-3 py-2.5 text-sm text-[#211f1c] outline-none transition focus:border-[#d46b4f]"
+                  />
+                  <button
+                    type="button"
+                    disabled={!newAddonTimeSlot || addonAvailableTimeSlots.includes(newAddonTimeSlot)}
+                    onClick={() => {
+                      if (isTimeSlot(newAddonTimeSlot)) {
+                        setAddonAvailableTimeSlots((current) =>
+                          [...current, newAddonTimeSlot].sort()
+                        )
+                        setNewAddonTimeSlot('')
+                      }
+                    }}
+                    className="shrink-0 rounded-full border border-[#ded8cf] px-4 py-2 text-xs font-semibold text-[#514a44] transition hover:border-[#d46b4f] hover:text-[#d46b4f] disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    Add time
+                  </button>
+                </div>
+                {addonAvailableTimeSlots.length > 0 ? (
+                  <ul className="mt-3 flex flex-wrap gap-2">
+                    {addonAvailableTimeSlots.map((time) => (
+                      <li key={time}>
+                        <button
+                          type="button"
+                          onClick={() => setAddonAvailableTimeSlots((current) =>
+                            current.filter((slot) => slot !== time)
+                          )}
+                          aria-label={`Remove ${formatTimeSlot(time)}`}
+                          className="inline-flex items-center gap-1 rounded-full bg-[#f1ece5] px-3 py-1.5 text-[11px] font-medium text-[#514a44] transition hover:bg-[#ffe7df] hover:text-[#d46b4f]"
+                        >
+                          {formatTimeSlot(time)} <X size={12} />
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="mt-3 rounded-xl border border-dashed border-[#ded8cf] px-3 py-2 text-[11px] text-[#8c847c]">
+                    Add at least one time before saving this item.
+                  </p>
+                )}
               </div>
               <div className="flex gap-3 border-t border-[#eee7df] pt-4">
                 <button

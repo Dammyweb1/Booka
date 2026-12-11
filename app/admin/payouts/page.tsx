@@ -32,7 +32,7 @@ export default function AdminPayoutsPage() {
   const [errorMessage, setErrorMessage] = useState('')
 
   const exportPayouts = () => {
-    const header = ['Studio', 'Business ID', 'Reference', 'Transfer code', 'Amount (NGN)', 'Status', 'Failure reason', 'Initiated', 'Completed']
+    const header = ['Studio', 'Business ID', 'Paystack reference', 'Paystack transfer code', 'Amount (NGN)', 'Status', 'Failure reason', 'Initiated', 'Completed']
     const rows = payouts.map((payout) => [
       payout.business_name, payout.business_id, payout.paystack_reference,
       payout.paystack_transfer_code, payout.amount_kobo / 100, payout.status,

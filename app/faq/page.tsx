@@ -60,7 +60,7 @@ const FAQ_DATA: FAQItem[] = [
     categoryLabel: 'Cancellations',
     question: 'How can I change or cancel a booking?',
     answer:
-      'Booka does not currently provide a self-service cancellation or rescheduling link. Contact the business directly to ask about changing your booking.',
+      'Use the cancellation link on your booking receipt or confirmation email before the cancellation deadline. Cancelling does not automatically refund your deposit; contact the business about refunds or rescheduling.',
   },
   {
     id: 'faq-5',
@@ -86,7 +86,7 @@ const FAQ_DATA: FAQItem[] = [
     categoryLabel: 'For Business Owners',
     question: 'Where can I see new bookings?',
     answer:
-      'Bookings appear in the Appointments area of your backoffice. The dashboard can refresh appointment data when it receives updates; Booka does not currently send booking confirmation emails or SMS reminders.',
+      'Bookings appear in the Appointments area of your backoffice. If enabled in Settings, the business owner also receives an email when a client books or cancels.',
     highlight: 'Review and update appointments from your dashboard.',
   },
   {
@@ -113,7 +113,7 @@ const FAQ_DATA: FAQItem[] = [
     categoryLabel: 'Cancellations',
     question: 'What happens if a client does not show up?',
     answer:
-      'You can update the appointment status in your backoffice. Booka does not automatically apply a no-show or cancellation policy, so communicate your policy directly to clients.',
+      'You can update the appointment status in your backoffice. Clients can cancel online before the cancellation deadline configured in your booking rules; Booka does not automatically process deposit refunds.',
     highlight: 'Appointment status is managed by the business.',
   },
 ]
