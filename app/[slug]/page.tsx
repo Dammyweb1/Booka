@@ -343,15 +343,9 @@ export default function BusinessBookingPage() {
   const selectedAddons = bookableAddons.filter((addon) =>
     selectedAddonKeys.includes(JSON.stringify([addon.serviceId, addon.id]))
   )
-  const availableTimeSlots = selectedAddons.length > 0
-    ? selectedAddons
-      .slice(1)
-      .reduce(
-        (available, addon) => available.filter((time) => addon.availableTimeSlots.includes(time)),
-        [...selectedAddons[0].availableTimeSlots]
-      )
-      .sort()
-    : []
+  const availableTimeSlots = [...new Set(
+    selectedAddons.flatMap((addon) => addon.availableTimeSlots)
+  )].sort()
   const availableTimeSlotKey = availableTimeSlots.join('|')
   const timeSlots = [
     { period: 'Morning', slots: availableTimeSlots.filter((time) => Number(time.slice(0, 2)) < 12) },
@@ -384,9 +378,7 @@ export default function BusinessBookingPage() {
     setSelectedAddonKeys((current) =>
       current.includes(key)
         ? current.filter((item) => item !== key)
-        : current.length < 10
-          ? [...current, key]
-          : current
+        : [...current, key]
     )
   }
 
@@ -614,7 +606,6 @@ export default function BusinessBookingPage() {
                               key={key}
                               type="button"
                               aria-pressed={isSelected}
-                              disabled={!isSelected && selectedAddonKeys.length >= 10}
                               onClick={() => handleToggleBookableAddon({
                                 ...addon,
                                 serviceId: group.id,
@@ -622,7 +613,7 @@ export default function BusinessBookingPage() {
                                 categoryName: group.name,
                               })}
                               className={cn(
-                                'flex items-center gap-3 rounded-2xl border p-4 text-left transition disabled:cursor-not-allowed disabled:opacity-45',
+                                'flex items-center gap-3 rounded-2xl border p-4 text-left transition',
                                 isSelected
                                   ? 'border-[#d46b4f] bg-[#fff8f4] ring-2 ring-[#d46b4f]/15'
                                   : 'border-[#eee7df] bg-[#fbfaf7] hover:border-[#caa08f] hover:bg-white'
@@ -794,7 +785,7 @@ export default function BusinessBookingPage() {
                   )) : (
                     <p className="rounded-xl border border-dashed border-[#ded8cf] px-4 py-3 text-xs leading-5 text-[#8c847c]">
                       {selectedAddons.length > 0
-                        ? 'The selected items have no shared appointment times. Choose a different combination or contact the business.'
+                        ? 'Choose one of the available appointment times for your selected items.'
                         : 'Choose one or more items to see their available appointment times.'}
                     </p>
                   )}

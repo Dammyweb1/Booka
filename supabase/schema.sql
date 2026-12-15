@@ -133,6 +133,8 @@ alter table public.services
 alter table public.services
   alter column is_active set default false;
 
+drop trigger if exists enforce_service_category_allowlist on public.services;
+
 alter table public.services
   drop constraint if exists services_are_categories_only;
 
@@ -177,7 +179,7 @@ create table if not exists public.appointments (
   appointment_date date not null,
   amount integer not null check (amount >= 0),
   selected_addons jsonb not null default '[]'::jsonb,
-  status text not null check (status in ('Paid', 'Confirmed', 'Pending', 'Archived', 'Rejected', 'Cancelled')),
+  status text not null check (status in ('Half Paid', 'Fully Paid', 'Paid', 'Confirmed', 'Pending', 'Archived', 'Rejected', 'Cancelled')),
   created_at timestamptz not null default now()
 );
 
@@ -185,7 +187,7 @@ alter table public.appointments
   drop constraint if exists appointments_status_check;
 alter table public.appointments
   add constraint appointments_status_check
-  check (status in ('Paid', 'Confirmed', 'Pending', 'Archived', 'Rejected', 'Cancelled'));
+  check (status in ('Half Paid', 'Fully Paid', 'Paid', 'Confirmed', 'Pending', 'Archived', 'Rejected', 'Cancelled'));
 
 create table if not exists public.clients (
   id text primary key,
@@ -301,13 +303,6 @@ as $$
 declare
   metadata jsonb := coalesce(new.raw_user_meta_data, '{}'::jsonb);
   business_key text;
-  selected_service text;
-  service_index integer := 0;
-  service_category text;
-  service_price integer;
-  service_duration integer;
-  service_color text;
-  service_icon_color text;
 begin
   business_key := coalesce(nullif(metadata->>'business_id', ''), 'bk-' || substr(new.id::text, 1, 8));
 
@@ -325,40 +320,40 @@ begin
     metadata->>'logo_url'
   );
 
-  for selected_service in
-    select jsonb_array_elements_text(
-      coalesce(nullif(metadata->'selected_services', 'null'::jsonb), '[]'::jsonb)
-    )
-  loop
-    service_index := service_index + 1;
-    case selected_service
-      when 'Barbing' then
-        service_category := 'barbing'; service_price := 0; service_duration := 45;
-        service_color := 'bg-[#eee7ff]'; service_icon_color := 'text-[#7253cb]';
-      when 'Spa' then
-        service_category := 'spa'; service_price := 0; service_duration := 60;
-        service_color := 'bg-[#ffe7df]'; service_icon_color := 'text-[#d46b4f]';
-      when 'Hair dressing' then
-        service_category := 'hair'; service_price := 0; service_duration := 90;
-        service_color := 'bg-[#e7f2ea]'; service_icon_color := 'text-[#528361]';
-      else
-        raise exception 'Unsupported business service: %', selected_service;
-    end case;
+  return new;
+end;
+$$;
 
-    insert into public.services (
-      id, business_id, name, detail, category, duration_minutes, price, color, icon_color, is_active
-    ) values (
-      'srv-' || service_index,
-      business_key,
-      selected_service,
-      selected_service || ' tailored for you',
-      service_category,
-      service_duration,
-      service_price,
-      service_color,
-      service_icon_color,
-      false
-    );
+create or replace function public.ensure_business_services(p_selected_services jsonb)
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  business_key text;
+  selected_service text;
+begin
+  if auth.uid() is null then
+    raise exception 'You must be signed in to configure services' using errcode = '42501';
+  end if;
+  if jsonb_typeof(p_selected_services) is distinct from 'array' then
+    raise exception 'Selected business services must be an array';
+  end if;
+
+  select b.business_id into business_key
+  from public.businesses b
+  where b.owner_id = auth.uid()
+  for update;
+  if not found then
+    raise exception 'Business profile not found';
+  end if;
+
+  for selected_service in select jsonb_array_elements_text(p_selected_services)
+  loop
+    if selected_service not in ('Barbing', 'Spa', 'Hair dressing') then
+      raise exception 'Unsupported business service: %', selected_service;
+    end if;
   end loop;
 
   insert into public.services (
@@ -380,14 +375,12 @@ begin
     ('Spa', 'Slow down & feel good', 'spa', 60, 0, 'bg-[#ffe7df]', 'text-[#d46b4f]'),
     ('Hair dressing', 'Your look, your way', 'hair', 90, 0, 'bg-[#e7f2ea]', 'text-[#528361]')
   ) as catalog(name, detail, category, duration_minutes, price, color, icon_color)
-  where not exists (
-    select 1 from public.services s
-    where s.business_id = business_key and s.name = catalog.name
-  );
-
-  return new;
+  on conflict (business_id, id) do nothing;
 end;
 $$;
+
+revoke all on function public.ensure_business_services(jsonb) from public, anon;
+grant execute on function public.ensure_business_services(jsonb) to authenticated;
 
 alter table public.appointments
   add column if not exists payment_reference text,
@@ -553,8 +546,8 @@ begin
   if coalesce(jsonb_typeof(p_bookable_items), 'null') <> 'array' then
     raise exception 'Please select bookable items';
   end if;
-  if jsonb_array_length(p_bookable_items) < 1 or jsonb_array_length(p_bookable_items) > 10 then
-    raise exception 'Select between 1 and 10 bookable items';
+  if jsonb_array_length(p_bookable_items) < 1 then
+    raise exception 'Please select at least one bookable item';
   end if;
   if exists (
     select 1
@@ -639,14 +632,14 @@ begin
     raise exception 'One or more selected items are unavailable';
   end if;
 
-  if exists (
+  if not exists (
     select 1
     from jsonb_array_elements(p_bookable_items) as selection(item)
     join public.service_addons a
       on a.business_id = business_row.business_id
       and a.service_id = selection.item->>'service_id'
       and a.id = selection.item->>'addon_id'
-    where not (appointment_slot = any(a.available_time_slots))
+    where appointment_slot = any(a.available_time_slots)
   ) then
     raise exception 'The selected items are not available at this time';
   end if;
@@ -712,12 +705,13 @@ begin
   ) values (
     client_id, business_row.business_id, trim(p_client_name),
     trim(coalesce(p_client_email, '')), trim(p_client_phone),
-    1, 0, p_appointment_date, 'New'
+    1, total_price, p_appointment_date, 'New'
   )
   on conflict (business_id, phone) do update set
     name = excluded.name,
     email = case when excluded.email <> '' then excluded.email else clients.email end,
     total_bookings = clients.total_bookings + 1,
+    total_spent = clients.total_spent + total_price,
     last_visit = greatest(clients.last_visit, excluded.last_visit),
     status = case when clients.total_bookings + 1 >= 5 then 'VIP' else 'Regular' end;
 
@@ -1200,14 +1194,9 @@ begin
   end if;
 
   if (
-    new.category = 'barbing'
-    and lower(regexp_replace(new.name, '[^a-z]', '', 'g')) = 'barbing'
-  ) or (
-    new.category = 'spa'
-    and lower(regexp_replace(new.name, '[^a-z]', '', 'g')) = 'spa'
-  ) or (
-    new.category = 'hair'
-    and lower(regexp_replace(new.name, '[^a-z]', '', 'g')) = 'hairdressing'
+    (lower(trim(new.category)) = 'barbing' and lower(trim(new.name)) = 'barbing')
+    or (lower(trim(new.category)) = 'spa' and lower(trim(new.name)) = 'spa')
+    or (lower(trim(new.category)) = 'hair' and lower(trim(new.name)) = 'hair dressing')
   ) then
     return new;
   end if;
@@ -1227,11 +1216,6 @@ drop trigger if exists validate_selected_business_services on auth.users;
 create trigger validate_selected_business_services
   before insert on auth.users
   for each row execute function public.validate_selected_business_services();
-
-drop trigger if exists enforce_service_category_allowlist on public.services;
-create trigger enforce_service_category_allowlist
-  before insert or update on public.services
-  for each row execute function public.enforce_service_category_allowlist();
 
 drop trigger if exists create_business_after_signup on auth.users;
 create trigger create_business_after_signup
@@ -1343,6 +1327,11 @@ where not exists (
   select 1 from public.services s
   where s.business_id = b.business_id and s.name = catalog.name
 );
+
+drop trigger if exists enforce_service_category_allowlist on public.services;
+create trigger enforce_service_category_allowlist
+  before insert or update on public.services
+  for each row execute function public.enforce_service_category_allowlist();
 
 create or replace function public.get_public_business_by_slug(p_slug text)
 returns jsonb
@@ -2240,9 +2229,6 @@ end;
 $$;
 
 drop trigger if exists businesses_admin_signup_notification on public.businesses;
-create trigger businesses_admin_signup_notification
-  after insert on public.businesses
-  for each row execute function public.log_admin_business_signup();
 
 create or replace function public.log_admin_booking_payment()
 returns trigger

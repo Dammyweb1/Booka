@@ -48,7 +48,7 @@ export interface Appointment {
   balancePaymentReference?: string
   balancePaymentUrl?: string
   balancePaidAt?: string
-  status: 'Paid' | 'Confirmed' | 'Pending' | 'Archived' | 'Rejected' | 'Cancelled'
+  status: 'Half Paid' | 'Fully Paid' | 'Paid' | 'Confirmed' | 'Pending' | 'Archived' | 'Rejected' | 'Cancelled'
 }
 
 export interface Business {

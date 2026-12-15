@@ -116,7 +116,10 @@ function getBookingPoints(
     if (!point) return
 
     point.bookings += 1
-    const isPaid = appointment.payment_status === 'paid' || appointment.status === 'Paid'
+    const isPaid = appointment.payment_status === 'paid' ||
+      appointment.status === 'Half Paid' ||
+      appointment.status === 'Fully Paid' ||
+      appointment.status === 'Paid'
     if (isPaid) {
       point.paid += 1
     }

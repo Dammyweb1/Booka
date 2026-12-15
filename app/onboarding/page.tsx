@@ -151,7 +151,7 @@ export default function OnboardingPage() {
       selectedServices.length === 0 ||
       selectedServices.some((selected) => !serviceOptions.some((option) => option.name === selected))
     ) {
-      setSubmitError('Choose one or more supported services: Barbing, Spa, or Hair dressing.')
+      setSubmitError('Choose at least one supported service: Barbing, Spa, or Hair dressing.')
       setStep(3)
       return
     }
@@ -586,7 +586,7 @@ export default function OnboardingPage() {
                 <p className="eyebrow text-[#d46b4f]">03 / Services</p>
                 <h2 className="mt-2 text-3xl lg:text-4xl font-medium tracking-[-.06em]">What type of service do you offer?</h2>
                 <p className="mt-1 text-sm text-[#756f69]">
-                  Choose every service clients can book with you. You can adjust prices and add custom services inside the dashboard anytime.
+                  Choose at least one service you offer now. You can add or adjust services in the dashboard anytime.
                 </p>
               </div>
 

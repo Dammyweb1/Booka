@@ -29,7 +29,7 @@ function createServiceClient(supabaseUrl: string, serviceRoleKey: string) {
 type ServiceClient = ReturnType<typeof createServiceClient>
 
 function parseBookingSelections(value: unknown): BookingSelection[] | null {
-  if (!Array.isArray(value) || value.length < 1 || value.length > 10) return null
+  if (!Array.isArray(value) || value.length < 1) return null
   const selections: BookingSelection[] = []
   for (const item of value) {
     if (

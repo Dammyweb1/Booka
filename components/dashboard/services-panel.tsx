@@ -96,17 +96,6 @@ export function ServicesPanel({
     0
   )
   const addonCount = services.reduce((total, service) => total + service.addons.length, 0)
-  const coreServiceIds = new Set(
-    coreOfferings.flatMap((offering) => {
-      const service = services.find((item) =>
-        isCoreOffering(item, offering.category, offering.name) ||
-        (offering.category === 'hair' && isCoreOffering(item, offering.category, 'Hair dressing'))
-      )
-      return service ? [service.id] : []
-    })
-  )
-  const customServices = services.filter((service) => !coreServiceIds.has(service.id))
-
   const handleToggleService = async (service: Service) => {
     const isActive = !service.isActive
     setBusyCategoryId(service.id)
@@ -455,22 +444,6 @@ export function ServicesPanel({
           })}
         </div>
       </section>
-
-      {customServices.length > 0 && (
-        <section>
-          <div className="mb-4">
-            <p className="eyebrow text-[#d46b4f]">Existing categories</p>
-            <h2 className="mt-1 text-xl font-semibold tracking-[-.04em] text-[#211f1c]">Previously created categories</h2>
-            <p className="mt-1 text-xs text-[#8c847c]">These existing categories are preserved. New categories are limited to Barbing, Spa, and Hair dressing.</p>
-          </div>
-          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-            {customServices.map((service) => {
-              const offering = coreOfferings.find((item) => item.category === service.category) ?? coreOfferings[2]
-              return renderOfferingCard(service, service.category, offering.color, offering.icon)
-            })}
-          </div>
-        </section>
-      )}
 
       <div className="flex items-start gap-3 rounded-2xl border border-[#e5ddd4] bg-[#f8f5f0] p-4 text-xs leading-5 text-[#756f69]">
         <Sparkles size={16} className="mt-0.5 shrink-0 text-[#d46b4f]" />

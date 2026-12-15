@@ -17,7 +17,7 @@ import { Appointment } from '@/types'
 import { cn } from '@/lib/utils'
 
 type PaymentFilter = 'All bookings' | 'Paid deposits' | 'Awaiting payment'
-type PeriodFilter = 'All time' | 'Last 30 days' | 'This month'
+type PeriodFilter = 'All time' | 'Last 7 days' | 'Last 30 days' | 'Last 90 days' | 'This month'
 
 function formatNairaFromKobo(amount: number) {
   return new Intl.NumberFormat('en-NG', {
@@ -85,8 +85,12 @@ export function PaymentsPanel({
     const now = new Date()
     const periodStart = periodFilter === 'This month'
       ? new Date(now.getFullYear(), now.getMonth(), 1)
+      : periodFilter === 'Last 7 days'
+        ? new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000)
       : periodFilter === 'Last 30 days'
         ? new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000)
+        : periodFilter === 'Last 90 days'
+          ? new Date(now.getTime() - 90 * 24 * 60 * 60 * 1000)
         : null
 
     return appointments
@@ -189,7 +193,13 @@ export function PaymentsPanel({
   }
 
   const paymentFilters: PaymentFilter[] = ['All bookings', 'Paid deposits', 'Awaiting payment']
-  const periodFilters: PeriodFilter[] = ['All time', 'Last 30 days', 'This month']
+  const periodFilters: PeriodFilter[] = [
+    'All time',
+    'Last 7 days',
+    'Last 30 days',
+    'Last 90 days',
+    'This month',
+  ]
 
   return (
     <div className="space-y-6">

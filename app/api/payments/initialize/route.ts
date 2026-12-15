@@ -21,7 +21,7 @@ function isBookingSelection(value: unknown): value is BookingSelection {
 }
 
 function parseBookingSelections(value: unknown): BookingSelection[] | null {
-  if (!Array.isArray(value) || value.length < 1 || value.length > 10) return null
+  if (!Array.isArray(value) || value.length < 1) return null
 
   const selections: BookingSelection[] = []
   for (const item of value) {
@@ -194,7 +194,7 @@ export async function POST(request: Request) {
   if (selectedAddons.length !== items.length) {
     return Response.json({ error: 'One or more selected items are no longer available.' }, { status: 400 })
   }
-  if (!selectedAddons.every((addon) =>
+  if (!selectedAddons.some((addon) =>
     Array.isArray(addon.available_time_slots) &&
     addon.available_time_slots.includes(appointmentTimeSlot)
   )) {

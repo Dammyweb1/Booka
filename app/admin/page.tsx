@@ -5,7 +5,7 @@ import Link from 'next/link'
 import { ArrowUpRight, Calendar, TrendingUp } from 'lucide-react'
 import { createAdminSupabaseClient as createSupabaseClient } from '@/lib/supabase'
 
-type Range = '30' | '90' | 'all'
+type Range = '7' | '30' | '90' | 'all'
 
 interface OverviewStats {
   registered_businesses: number
@@ -299,6 +299,7 @@ export default function AdminOverviewPage() {
             className="min-w-0 bg-transparent font-medium outline-none"
             aria-label="Activity period"
           >
+            <option value="7">Last 7 days</option>
             <option value="30">Last 30 days</option>
             <option value="90">Last 90 days</option>
             <option value="all">All time</option>

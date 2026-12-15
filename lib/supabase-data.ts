@@ -127,16 +127,30 @@ export async function loadBusinessWorkspace(userId: string): Promise<BusinessWor
     status: row.status,
   })) as Appointment[]
 
-  const clients = (clientsResult.data ?? []).map((row) => ({
-    id: row.id,
-    name: row.name,
-    email: row.email,
-    phone: row.phone,
-    totalBookings: row.total_bookings,
-    totalSpent: row.total_spent,
-    lastVisit: row.last_visit ?? '',
-    status: row.status,
-  })) as Client[]
+  const appointmentSpendByPhone = new Map<string, number>()
+  for (const appointment of appointments) {
+    const normalizedPhone = appointment.clientPhone?.replace(/\D/g, '')
+    if (!normalizedPhone) continue
+    appointmentSpendByPhone.set(
+      normalizedPhone,
+      (appointmentSpendByPhone.get(normalizedPhone) ?? 0) + Number(appointment.amount ?? 0)
+    )
+  }
+
+  const clients = (clientsResult.data ?? []).map((row) => {
+    const normalizedPhone = String(row.phone ?? '').replace(/\D/g, '')
+    const appointmentSpend = appointmentSpendByPhone.get(normalizedPhone) ?? 0
+    return {
+      id: row.id,
+      name: row.name,
+      email: row.email,
+      phone: row.phone,
+      totalBookings: row.total_bookings,
+      totalSpent: Number(row.total_spent) > 0 ? Number(row.total_spent) : appointmentSpend,
+      lastVisit: row.last_visit ?? '',
+      status: row.status,
+    }
+  }) as Client[]
 
   const notifications = (notificationsResult.data ?? []).map((row) => ({
     id: row.id,
@@ -287,47 +301,18 @@ export async function deleteService(id: string, businessId: string) {
   requireNoError(error)
 }
 
-export async function saveAppointments(appointments: Appointment[], businessId: string) {
-  if (appointments.length === 0) return
-  if (appointments.some((appointment) => !appointment.serviceId)) {
-    throw new Error('Cannot save an appointment without its service ID. Refresh the workspace and try again.')
-  }
-
+export async function updateAppointmentStatus(
+  appointmentId: string,
+  businessId: string,
+  status: Appointment['status']
+) {
   const supabase = createSupabaseClient()
-  const { error } = await supabase.from('appointments').upsert(
-    appointments.map((appointment) => ({
-      id: appointment.id,
-      business_id: businessId,
-      service_id: appointment.serviceId,
-      client_name: appointment.clientName,
-      client_email: appointment.clientEmail ?? '',
-      client_phone: appointment.clientPhone ?? '',
-      service_name: appointment.serviceName,
-      selected_addons: (appointment.selectedAddons ?? []).map((addon) => ({
-        id: addon.id,
-        name: addon.name,
-        price: addon.price,
-        duration_minutes: addon.durationMinutes,
-      })),
-      appointment_time: appointment.time,
-      appointment_date: appointment.date === 'Today'
-        ? new Date().toISOString().slice(0, 10)
-        : appointment.date,
-      amount: appointment.amount,
-      deposit_paid_kobo: appointment.deposit_paid_kobo,
-      payment_status: appointment.payment_status,
-      payment_method: appointment.paymentMethod ?? null,
-      payment_reference: appointment.paymentReference ?? null,
-      balance_paid_kobo: appointment.balancePaidKobo ?? 0,
-      balance_payment_status: appointment.balancePaymentStatus ?? 'unpaid',
-      balance_payment_method: appointment.balancePaymentMethod ?? null,
-      balance_payment_reference: appointment.balancePaymentReference ?? null,
-      balance_payment_url: appointment.balancePaymentUrl ?? null,
-      balance_paid_at: appointment.balancePaidAt ?? null,
-      status: appointment.status,
-    }))
-  )
-  requireNoError(error)
+  const { error } = await supabase
+    .from('appointments')
+    .update({ status })
+    .eq('id', appointmentId)
+    .eq('business_id', businessId)
+  requireNoError(error, 'Updating appointment status')
 }
 
 export async function saveNotifications(notifications: NotificationItem[], businessId: string) {

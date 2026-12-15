@@ -8,7 +8,6 @@ import gsap from 'gsap'
 import {
   ArrowRight,
   Archive,
-  Ban,
   BarChart3,
   Bell,
   CalendarDays,
@@ -55,11 +54,11 @@ import {
   loadBusinessWorkspace,
   markNotificationAsRead,
   saveBusinessLogo,
-  saveAppointments,
   saveBusinessSettings,
   saveNotifications,
   saveServices,
   setServiceActive,
+  updateAppointmentStatus,
 } from '@/lib/supabase-data'
 import { Appointment, BusinessServiceCategory, Client, NotificationItem, BusinessSettings, Service } from '@/types'
 import { playBeepSound, unlockBeepSound } from '@/lib/sound'
@@ -160,6 +159,15 @@ export default function DashboardPage() {
           return
         }
         if (!active) return
+        const selectedServices = Array.isArray(user.user_metadata.selected_services)
+          ? user.user_metadata.selected_services
+          : []
+        if (selectedServices.length > 0) {
+          const { error: servicesError } = await supabase.rpc('ensure_business_services', {
+            p_selected_services: selectedServices,
+          })
+          if (servicesError) throw servicesError
+        }
         let pendingLogoError: string | null = null
         const metadataBusinessId = user.user_metadata.business_id
         if (typeof metadataBusinessId === 'string' && metadataBusinessId) {
@@ -200,7 +208,15 @@ export default function DashboardPage() {
         await loadWorkspace(user.id)
         if (pendingLogoError) setPageError(`Your onboarding logo could not be saved: ${pendingLogoError}`)
       } catch (error) {
-        if (active) setPageError(error instanceof Error ? error.message : 'Could not authenticate with Supabase.')
+        if (active) {
+          const message = error instanceof Error
+            ? error.message
+            : typeof error === 'object' && error !== null && 'message' in error &&
+                typeof error.message === 'string'
+              ? error.message
+              : 'Could not authenticate with Supabase.'
+          setPageError(message)
+        }
       } finally {
         if (active) setIsLoading(false)
       }
@@ -255,16 +271,6 @@ export default function DashboardPage() {
     playBeepSound()
     setIsBeeping(true)
     setTimeout(() => setIsBeeping(false), 1200)
-  }
-
-  const persistAppointments = async (newApts: Appointment[]) => {
-    try {
-      await saveAppointments(newApts, businessId)
-      setAppointments(newApts)
-      setPageError('')
-    } catch (error) {
-      setPageError(error instanceof Error ? error.message : 'Could not save appointments.')
-    }
   }
 
   const persistServices = async (newSvcs: Service[]) => {
@@ -486,8 +492,9 @@ export default function DashboardPage() {
 
   // Appointment filters & search
   const [aptSearch, setAptSearch] = useState('')
-  const [aptFilter, setAptFilter] = useState<'All' | 'Paid' | 'Confirmed' | 'Pending' | 'Archived' | 'Rejected' | 'Cancelled'>('All')
+  const [aptFilter, setAptFilter] = useState<'All' | 'Half Paid' | 'Fully Paid' | 'Paid' | 'Confirmed' | 'Pending' | 'Archived' | 'Rejected' | 'Cancelled'>('All')
   const [aptFilterMenuOpen, setAptFilterMenuOpen] = useState(false)
+  const [aptDayRange, setAptDayRange] = useState<'All' | '7' | '30' | '90'>('All')
   const [revenueRange, setRevenueRange] = useState<7 | 30 | 90>(30)
 
   // Client search
@@ -702,7 +709,17 @@ export default function DashboardPage() {
       apt.clientName.toLowerCase().includes(aptSearch.toLowerCase()) ||
       apt.serviceName.toLowerCase().includes(aptSearch.toLowerCase())
     const matchesStatus = aptFilter === 'All' ? true : apt.status === aptFilter
-    return matchesSearch && matchesStatus
+    const appointmentDate = apt.date === 'Today'
+      ? new Date()
+      : apt.date === 'Tomorrow'
+        ? new Date(Date.now() + 24 * 60 * 60 * 1000)
+        : new Date(`${apt.date}T00:00:00`)
+    const rangeStart = aptDayRange === 'All'
+      ? null
+      : new Date(Date.now() - Number(aptDayRange) * 24 * 60 * 60 * 1000)
+    const matchesDayRange = rangeStart === null ||
+      (!Number.isNaN(appointmentDate.getTime()) && appointmentDate >= rangeStart)
+    return matchesSearch && matchesStatus && matchesDayRange
   })
 
   // Filtered Clients
@@ -750,14 +767,22 @@ export default function DashboardPage() {
   const monthlyAppointmentCount = Object.values(appointmentsByDay).reduce((total, dayAppointments) => total + dayAppointments.length, 0)
   const bookedDayCount = Object.values(appointmentsByDay).filter((dayAppointments) => dayAppointments.length > 0).length
 
-  // Three-dot action status modifier: 1. Mark Paid, 2. Archived, 3. Pending, 4. Reject
-  const updateAppointmentStatus = (
+  // Three-dot action status modifier
+  const updateAppointmentStatusAction = async (
     id: string,
-    status: 'Paid' | 'Archived' | 'Pending' | 'Rejected'
+    status: 'Half Paid' | 'Fully Paid' | 'Archived' | 'Confirmed'
   ) => {
-    const updated = appointments.map((a) => (a.id === id ? { ...a, status } : a))
-    persistAppointments(updated)
-    setOpenActionDropdownId(null)
+    try {
+      await updateAppointmentStatus(id, businessId, status)
+      setAppointments((current) => current.map((appointment) =>
+        appointment.id === id ? { ...appointment, status } : appointment
+      ))
+      setPageError('')
+    } catch (error) {
+      setPageError(error instanceof Error ? error.message : 'Could not update the appointment status.')
+    } finally {
+      setOpenActionDropdownId(null)
+    }
   }
 
   const handleSaveSettings = async (e: React.FormEvent) => {
@@ -865,7 +890,9 @@ export default function DashboardPage() {
   )
   const paidBookingsToday = todayAppointments.filter((appointment) => appointment.payment_status === 'paid').length
   const pendingBookingsToday = todayAppointments.filter((appointment) => appointment.status === 'Pending').length
-  const paidCount = appointments.filter((a) => a.status === 'Paid' || a.payment_status === 'paid').length
+  const paidCount = appointments.filter((a) =>
+    a.status === 'Half Paid' || a.status === 'Fully Paid' || a.status === 'Paid' || a.payment_status === 'paid'
+  ).length
   const confirmedCount = appointments.filter((a) => a.status === 'Confirmed').length
   const pendingCount = appointments.filter((a) => a.status === 'Pending').length
   const unreadNotifsCount = notifications.filter((n) => !n.read).length
@@ -1435,6 +1462,8 @@ export default function DashboardPage() {
                           <span
                             className={cn(
                               'mt-1 inline-block rounded-full px-2 py-0.5 text-[10px] font-bold uppercase',
+                              apt.status === 'Half Paid' && 'bg-[#fff0d7] text-[#a47328]',
+                              apt.status === 'Fully Paid' && 'bg-[#e7f2ea] text-[#528361]',
                               apt.status === 'Paid' && 'bg-[#e7f2ea] text-[#528361]',
                               apt.status === 'Confirmed' && 'bg-[#e7f2ea] text-[#528361]',
                               apt.status === 'Pending' && 'bg-[#fff0d7] text-[#a47328]',
@@ -1556,74 +1585,49 @@ export default function DashboardPage() {
                     />
                   </div>
 
-                  <div className="hidden items-center gap-1.5 rounded-full border border-[#ded8cf] bg-[#fbfaf7] p-1 text-xs font-semibold sm:flex">
-                    {(['All', 'Paid', 'Confirmed', 'Pending', 'Cancelled', 'Archived', 'Rejected'] as const).map((filter) => (
-                      <button
-                        key={filter}
-                        type="button"
-                        onClick={() => setAptFilter(filter)}
-                        className={cn(
-                          'rounded-full px-3 py-1.5 transition text-[11px]',
-                          aptFilter === filter
-                            ? 'bg-[#1e1c1a] text-white shadow-sm'
-                            : 'text-[#8c847c] hover:text-[#1e1c1a]'
-                        )}
-                      >
-                        {filter}
-                      </button>
-                    ))}
-                  </div>
-                  <div className="relative flex-1 min-w-[240px] max-w-md sm:hidden" ref={aptFilterRef}>
-                    <div className="flex w-full items-center justify-between gap-4 rounded-full border border-[#ded8cf] bg-[#fbfaf7] p-1 text-xs font-semibold">
-                      <button
-                        type="button"
-                        onClick={() => setAptFilter('All')}
-                        className={cn(
-                          'rounded-full px-3 py-1.5 text-[11px] transition',
-                          aptFilter === 'All'
-                            ? 'bg-[#1e1c1a] text-white shadow-sm'
-                            : 'text-[#8c847c] hover:text-[#1e1c1a]'
-                        )}
-                      >
-                        {aptFilter}
-                      </button>
+                  <div className="flex items-center gap-2">
+                    <select
+                      value={aptDayRange}
+                      onChange={(event) => setAptDayRange(event.target.value as 'All' | '7' | '30' | '90')}
+                      aria-label="Filter appointments by days"
+                      className="rounded-full border border-[#ded8cf] bg-white px-3 py-2.5 text-xs font-semibold text-[#756f69] outline-none focus:border-[#d46b4f]"
+                    >
+                      <option value="All">All days</option>
+                      <option value="7">Last 7 days</option>
+                      <option value="30">Last 30 days</option>
+                      <option value="90">Last 90 days</option>
+                    </select>
+                    <div className="relative" ref={aptFilterRef}>
                       <button
                         type="button"
                         onClick={() => setAptFilterMenuOpen(!aptFilterMenuOpen)}
-                        aria-label="Filter appointments by status"
+                        aria-label={`Filter appointments by status: ${aptFilter}`}
                         aria-expanded={aptFilterMenuOpen}
-                        className="grid size-8 place-items-center rounded-full text-[#756f69] transition hover:bg-white"
+                        className="grid size-10 place-items-center rounded-full border border-[#ded8cf] bg-white text-[#756f69] transition hover:bg-[#f1ece5]"
                       >
                         <MoreVertical size={16} />
                       </button>
+                      {aptFilterMenuOpen && (
+                        <div className="absolute right-0 top-full z-30 mt-2 w-40 rounded-2xl border border-[#e5ddd4] bg-white p-1.5 shadow-xl">
+                          {(['Half Paid', 'Fully Paid', 'Archived', 'Confirmed'] as const).map((filter) => (
+                            <button
+                              key={filter}
+                              type="button"
+                              onClick={() => {
+                                setAptFilter((current) => current === filter ? 'All' : filter)
+                                setAptFilterMenuOpen(false)
+                              }}
+                              className={cn(
+                                'w-full rounded-xl px-3 py-2 text-left text-xs font-semibold transition hover:bg-[#f1ece5]',
+                                aptFilter === filter ? 'text-[#1e1c1a]' : 'text-[#756f69]'
+                              )}
+                            >
+                              {filter}
+                            </button>
+                          ))}
+                        </div>
+                      )}
                     </div>
-                    {aptFilterMenuOpen && (
-                      <div className="absolute right-[-44px] top-full z-30 mt-2 w-40 rounded-2xl border border-[#e5ddd4] bg-white p-1.5 shadow-xl">
-                        {([
-                          ['Paid', 'Paid'],
-                          ['Confirmed', 'Confirmed'],
-                          ['Pending', 'Pending'],
-                          ['Cancelled', 'Cancelled'],
-                          ['Archived', 'Archived'],
-                          ['Rejected', 'Reject'],
-                        ] as const).map(([filter, label]) => (
-                          <button
-                            key={filter}
-                            type="button"
-                            onClick={() => {
-                              setAptFilter(filter)
-                              setAptFilterMenuOpen(false)
-                            }}
-                            className={cn(
-                              'w-full rounded-xl px-3 py-2 text-left text-xs font-semibold transition hover:bg-[#f1ece5]',
-                              aptFilter === filter ? 'text-[#1e1c1a]' : 'text-[#756f69]'
-                            )}
-                          >
-                            {label}
-                          </button>
-                        ))}
-                      </div>
-                    )}
                   </div>
                 </div>
 
@@ -1661,6 +1665,8 @@ export default function DashboardPage() {
                             <span
                               className={cn(
                                 'inline-block rounded-full px-2.5 py-1 text-[10px] font-bold uppercase',
+                                apt.status === 'Half Paid' && 'bg-[#fff0d7] text-[#a47328]',
+                                apt.status === 'Fully Paid' && 'bg-[#e7f2ea] text-[#528361]',
                                 apt.status === 'Paid' && 'bg-[#e7f2ea] text-[#528361]',
                                 apt.status === 'Confirmed' && 'bg-[#e7f2ea] text-[#528361]',
                                 apt.status === 'Pending' && 'bg-[#fff0d7] text-[#a47328]',
@@ -1700,55 +1706,44 @@ export default function DashboardPage() {
                                     }}
                                     className="z-[1000] w-40 rounded-2xl border border-[#e5ddd4] bg-white p-1.5 shadow-xl"
                                   >
-                                    {/* 1. Mark Paid */}
+                                    {/* 1. Half Paid */}
                                     <button
                                       type="button"
-                                      onClick={() => updateAppointmentStatus(apt.id, 'Paid')}
-                                      className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-xs font-semibold text-[#528361] hover:bg-[#e7f2ea] transition"
-                                    >
-                                      <CheckCircle2 size={14} /> Mark Paid
-                                    </button>
-
-                                    {/* 2. Archived */}
-                                    <button
-                                      type="button"
-                                      onClick={() => updateAppointmentStatus(apt.id, 'Archived')}
-                                      className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-xs font-semibold text-[#756f69] hover:bg-[#f1ece5] transition"
-                                    >
-                                      <Archive size={14} /> Archived
-                                    </button>
-
-                                    {/* 3. Pending */}
-                                    <button
-                                      type="button"
-                                      onClick={() => updateAppointmentStatus(apt.id, 'Pending')}
+                                      onClick={() => void updateAppointmentStatusAction(apt.id, 'Half Paid')}
                                       className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-xs font-semibold text-[#a47328] hover:bg-[#fff0d7] transition"
                                     >
-                                      <Clock size={14} /> Pending
+                                      <CheckCircle2 size={14} /> Half Paid
                                     </button>
 
-                                    {/* 4. Reject */}
+                                    {/* 2. Fully Paid */}
                                     <button
                                       type="button"
-                                      onClick={() => updateAppointmentStatus(apt.id, 'Rejected')}
-                                      className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-xs font-semibold text-[#d46b4f] hover:bg-[#ffe7df] transition"
+                                      onClick={() => void updateAppointmentStatusAction(apt.id, 'Fully Paid')}
+                                      className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-xs font-semibold text-[#528361] hover:bg-[#e7f2ea] transition"
                                     >
-                                      <Ban size={14} /> Reject
+                                      <CheckCircle2 size={14} /> Fully Paid
                                     </button>
 
-                                    <div className="my-1 border-t border-[#f0ebe4]" />
+                                    {/* 3. Archived */}
+                                    {apt.status !== 'Archived' && (
+                                      <button
+                                        type="button"
+                                        onClick={() => void updateAppointmentStatusAction(apt.id, 'Archived')}
+                                        className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-xs font-semibold text-[#756f69] hover:bg-[#f1ece5] transition"
+                                      >
+                                        <Archive size={14} /> Archived
+                                      </button>
+                                    )}
 
-                                    {/* 5. Report issue */}
+                                    {/* 4. Confirmed */}
                                     <button
                                       type="button"
-                                      onClick={() => {
-                                        setOpenActionDropdownId(null)
-                                        setReportIssueTarget({ category: 'booking', appointment: apt })
-                                      }}
-                                      className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-xs font-semibold text-[#1e1c1a] hover:bg-[#faf7f2] transition"
+                                      onClick={() => void updateAppointmentStatusAction(apt.id, 'Confirmed')}
+                                      className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-xs font-semibold text-[#528361] hover:bg-[#e7f2ea] transition"
                                     >
-                                      <LifeBuoy size={14} className="text-[#d46b4f]" /> Report issue
+                                      <CheckCircle2 size={14} /> Confirmed
                                     </button>
+
                                   </div>,
                                   document.body
                                 )}
@@ -1945,6 +1940,8 @@ export default function DashboardPage() {
                                 <span
                                   className={cn(
                                     'mt-3 inline-flex rounded-full px-2.5 py-1 text-[9px] font-bold uppercase tracking-wider',
+                                    appointment.status === 'Half Paid' && 'bg-[#fff0d7] text-[#a47328]',
+                                    appointment.status === 'Fully Paid' && 'bg-[#e7f2ea] text-[#528361]',
                                     appointment.status === 'Paid' && 'bg-[#e7f2ea] text-[#528361]',
                                     appointment.status === 'Confirmed' && 'bg-[#e7f2ea] text-[#528361]',
                                     appointment.status === 'Pending' && 'bg-[#fff0d7] text-[#a47328]',

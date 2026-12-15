@@ -18,12 +18,13 @@ export function generateSlug(name: string): string {
 }
 
 export function generateBusinessId(): string {
-  // e.g. "bk-9a4f"
-  return 'bk-' + Math.random().toString(36).substring(2, 6)
+  return `bk-${crypto.randomUUID()}`
 }
 
 export function generateUniqueSlug(name: string, customId?: string): string {
   const base = generateSlug(name)
-  const id = customId ? customId.replace('bk-', '').replace('biz-', '') : Math.random().toString(36).substring(2, 6)
+  const id = customId
+    ? customId.replace('bk-', '').replace(/-/g, '').slice(0, 12)
+    : crypto.randomUUID().replace(/-/g, '').slice(0, 12)
   return `${base}-${id}`
 }

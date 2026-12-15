@@ -15,12 +15,14 @@ export default function LoginPage() {
   const [isLoading, setIsLoading] = useState(false)
   const [loginError, setLoginError] = useState('')
   const [emailConfirmed, setEmailConfirmed] = useState(false)
+  const [confirmationInvalid, setConfirmationInvalid] = useState(false)
   const supa = createSupabaseClient()
 
   useEffect(() => {
-    if (typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('confirmed') === '1') {
-      setEmailConfirmed(true)
-    }
+    if (typeof window === 'undefined') return
+    const params = new URLSearchParams(window.location.search)
+    setEmailConfirmed(params.get('confirmed') === '1')
+    setConfirmationInvalid(params.get('confirmation') === 'invalid')
   }, [])
 
   const handleLogin = async (e: React.FormEvent) => {
@@ -101,6 +103,12 @@ export default function LoginPage() {
           {emailConfirmed && !loginError && (
             <p role="status" className="mt-5 rounded-xl border border-[#c7decb] bg-[#e7f2ea] px-4 py-3 text-sm leading-6 text-[#3b6649]">
               Your email has been confirmed. You can now log in to your backoffice.
+            </p>
+          )}
+
+          {confirmationInvalid && !loginError && (
+            <p role="alert" className="mt-5 rounded-xl bg-[#fff0eb] px-4 py-3 text-sm leading-6 text-[#a9432e]">
+              This confirmation link is invalid or has already been used. Log in or request a new confirmation email from onboarding.
             </p>
           )}
 

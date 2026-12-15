@@ -13,7 +13,7 @@ The script creates owner-scoped tables and RLS policies, creates business/servic
 
 The backoffice includes Barbing, Spa, and Hairdressing as service categories; categories are never bookable and have no customer-facing price. Owners choose which categories to show on the booking page, then create priced items and enable the items they want to offer under those categories. Only items in an enabled category that are themselves enabled and have a positive owner-set price appear or can be checked out. Customers can select multiple items, and the selected items, total duration, total price, and 30% deposit are reflected in the booking.
 
-New businesses can select only Barbing, Spa, and Hair dressing, and owners add bookable items directly under those three categories. For an existing database, run [`supabase/restrict-business-categories.sql`](./supabase/restrict-business-categories.sql) once to enforce the allowlist for new signups and category writes. Previously created custom categories are preserved, but new custom categories cannot be added.
+New businesses can select at least one of Barbing, Spa, or Hair dressing during onboarding. All three core categories are available in the business-owner Services page regardless of the selected onboarding choices, and owners add bookable items directly under those categories. For an existing database, run [`supabase/restrict-business-categories.sql`](./supabase/restrict-business-categories.sql) once to enforce the allowlist for category writes.
 
 If you already applied an earlier version of this schema, run the updated full [`supabase/schema.sql`](./supabase/schema.sql) script again to create the add-on table, booking snapshot column, clear legacy starter prices, add Paystack settlement fields, and update the booking and webhook functions. The script preserves existing booking/payment references while adding the Paystack fields needed for future payments.
 
@@ -57,7 +57,7 @@ Run the updated full [`supabase/schema.sql`](./supabase/schema.sql) before deplo
 
 Customer booking confirmations and cancellation confirmations use the ZeptoMail SMTP variables described in the README. Owner SMS alerts are temporarily unavailable; booking and cancellation alerts continue in-app and by email.
 
-Owners can enable email alerts in **Settings → Communication & Alerts**. In the Services editor, owners can configure multiple available times for each bookable item; customers selecting multiple items are offered only times shared by all selected items. These are recurring business-local times, available on each date the customer can book. Client cancellation links expire at the cancellation-policy cutoff saved when the booking is made. Cancellation marks the booking as **Cancelled** and does not issue a deposit refund automatically.
+Owners can enable email alerts in **Settings → Communication & Alerts**. In the Services editor, owners can configure multiple available times for each bookable item; customers selecting multiple items can choose any start time offered by one of the selected items. These are recurring business-local times, available on each date the customer can book. Client cancellation links expire at the cancellation-policy cutoff saved when the booking is made. Cancellation marks the booking as **Cancelled** and does not issue a deposit refund automatically.
 
 ## Password recovery email
 
