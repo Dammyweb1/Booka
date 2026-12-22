@@ -2,10 +2,14 @@ import { randomUUID } from 'node:crypto'
 import { createClient } from '@supabase/supabase-js'
 import { getCancellationDeadline, verifyBookingCancellationToken } from '@/lib/booking-cancellation'
 import {
+  createCustomerCancellationEmail,
   sendOwnerBookingAlerts,
   type BookingAlertBusiness,
   type BookingAlertDetails,
 } from '@/lib/booking-alerts'
+import { enqueueAndSendEmail } from '@/lib/email-outbox'
+
+export const maxDuration = 30
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null
@@ -283,21 +287,16 @@ export async function POST(request: Request) {
   }
 
   const ownerDeliveryFailures = await sendOwnerBookingAlerts('cancelled', booking, alertBusiness)
-  let customerEmailFailed = false
-  const cancellationText = `Your booking with ${business.business_name} has been cancelled.\n\nBooking reference: ${booking.id}\nService: ${booking.serviceName}\nDate and time: ${booking.appointmentDate} at ${booking.appointmentTime}\n\nNo refund is issued automatically. Contact Booka support to request a refund for this paid booking.`
-  const cancellationHtml = `<p>Your booking with <strong>${business.business_name}</strong> has been cancelled.</p><ul><li>Booking reference: ${booking.id}</li><li>Service: ${booking.serviceName}</li><li>Date and time: ${booking.appointmentDate} at ${booking.appointmentTime}</li></ul><p>No refund is issued automatically. Contact Booka support to request a refund for this paid booking.</p>`
-  const { error: outboxError } = await supabase.from('email_outbox').upsert({
-    dedupe_key: `booking-cancellation:${booking.id}:customer`,
-    email_type: 'booking_cancellation',
-    recipient_email: booking.clientEmail,
-    subject: `Booking cancelled - ${business.business_name}`,
-    text_body: cancellationText,
-    html_body: cancellationHtml,
-    status: 'pending',
-  }, { onConflict: 'dedupe_key', ignoreDuplicates: true })
-  if (outboxError) {
-    customerEmailFailed = true
-    console.error('Could not queue booking cancellation confirmation:', outboxError.message)
+  const cancellationEmail = createCustomerCancellationEmail(booking, business.business_name)
+  const delivery = cancellationEmail
+    ? await enqueueAndSendEmail(supabase, {
+        dedupeKey: `booking-cancellation:${booking.id}:customer`,
+        type: 'booking_cancellation',
+        email: cancellationEmail,
+      })
+    : { sent: false, error: 'Booking is missing a customer email address.' }
+  if (!delivery.sent) {
+    console.error('Customer cancellation email is queued for retry:', delivery.error ?? 'Another delivery is in progress.')
   }
 
   return Response.json({
@@ -305,6 +304,6 @@ export async function POST(request: Request) {
     alreadyCancelled: false,
     isPaid,
     ownerNotificationFailed: ownerDeliveryFailures.length > 0 || Boolean(notificationError),
-    customerEmailFailed,
+    customerEmailFailed: 'error' in delivery,
   })
 }

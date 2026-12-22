@@ -19,6 +19,13 @@ export interface BookingAlertBusiness {
 
 export type BookingAlertEvent = 'new' | 'cancelled'
 
+export interface CustomerEmailContent {
+  to: string
+  subject: string
+  text: string
+  html: string
+}
+
 function escapeHtml(value: string) {
   return value.replace(/[&<>"']/g, (character) => ({
     '&': '&amp;',
@@ -99,12 +106,12 @@ export async function sendOwnerBookingAlerts(
   return failures
 }
 
-export async function sendCustomerBookingEmail(
+export function createCustomerBookingEmail(
   booking: BookingAlertDetails,
   businessName: string,
   cancellationUrl: string | null
-) {
-  if (!booking.clientEmail) return
+): CustomerEmailContent | null {
+  if (!booking.clientEmail) return null
 
   const cancelInstructions = cancellationUrl
     ? `To cancel, visit: ${cancellationUrl}\nYour cancellation link is valid until the cancellation deadline. No refund is issued automatically. Contact Booka support to request a refund for this paid booking.`
@@ -118,14 +125,27 @@ export async function sendCustomerBookingEmail(
   ].join('\n\n')
   const html = `<p>Your booking with <strong>${escapeHtml(businessName)}</strong> is confirmed.</p><ul><li>Service: ${escapeHtml(booking.serviceName)}</li><li>Date and time: ${escapeHtml(booking.appointmentDate)} at ${escapeHtml(booking.appointmentTime)}</li><li>Booking reference: ${escapeHtml(booking.id)}</li></ul><p>${cancellationUrl ? `To cancel, <a href="${escapeHtml(cancellationUrl)}">review your booking cancellation</a>. No refund is issued automatically. Contact Booka support to request a refund for this paid booking.` : `The online cancellation window has closed. Contact ${escapeHtml(businessName)} directly if you need to change your booking.`}</p>`
 
-  await sendEmail(booking.clientEmail, `Booking confirmed — ${businessName}`, text, html)
+  return {
+    to: booking.clientEmail,
+    subject: `Booking confirmed — ${businessName}`,
+    text,
+    html,
+  }
 }
 
-export async function sendCustomerCancellationEmail(booking: BookingAlertDetails, businessName: string) {
-  if (!booking.clientEmail) return
+export function createCustomerCancellationEmail(
+  booking: BookingAlertDetails,
+  businessName: string
+): CustomerEmailContent | null {
+  if (!booking.clientEmail) return null
 
   const text = `Your booking with ${businessName} has been cancelled.\n\nBooking reference: ${booking.id}\nService: ${booking.serviceName}\nDate and time: ${booking.appointmentDate} at ${booking.appointmentTime}\n\nNo refund is issued automatically. Contact Booka support to request a refund for this paid booking.`
   const html = `<p>Your booking with <strong>${escapeHtml(businessName)}</strong> has been cancelled.</p><ul><li>Booking reference: ${escapeHtml(booking.id)}</li><li>Service: ${escapeHtml(booking.serviceName)}</li><li>Date and time: ${escapeHtml(booking.appointmentDate)} at ${escapeHtml(booking.appointmentTime)}</li></ul><p>No refund is issued automatically. Contact Booka support to request a refund for this paid booking.</p>`
 
-  await sendEmail(booking.clientEmail, `Booking cancelled — ${businessName}`, text, html)
+  return {
+    to: booking.clientEmail,
+    subject: `Booking cancelled — ${businessName}`,
+    text,
+    html,
+  }
 }

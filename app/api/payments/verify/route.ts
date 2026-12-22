@@ -3,6 +3,10 @@ import {
   createBookingCancellationToken,
   getCancellationDeadline,
 } from '@/lib/booking-cancellation'
+import { createCustomerBookingEmail } from '@/lib/booking-alerts'
+import { enqueueAndSendEmail } from '@/lib/email-outbox'
+
+export const maxDuration = 30
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null
@@ -81,22 +85,32 @@ export async function POST(request: Request) {
     }
   }
 
-  if (!appointment.confirmation_email_sent_at && businessName && appointment.client_email) {
-    const cancelText = cancellationUrl
-      ? `To cancel, visit: ${cancellationUrl}\nYour cancellation link is valid until the cancellation deadline. No refund is issued automatically. Contact Booka support to request a refund for this paid booking.`
-      : `The online cancellation window has closed. Contact ${businessName} directly if you need to change your booking.`
-    const text = `Your booking with ${businessName} is confirmed.\n\nService: ${appointment.service_name}\nDate and time: ${appointment.appointment_date} at ${appointment.appointment_time}\nBooking reference: ${appointment.id}\n\n${cancelText}`
-    const html = `<p>Your booking with <strong>${businessName}</strong> is confirmed.</p><ul><li>Service: ${appointment.service_name}</li><li>Date and time: ${appointment.appointment_date} at ${appointment.appointment_time}</li><li>Booking reference: ${appointment.id}</li></ul><p>${cancelText.replace(/\n/g, '<br>')}</p>`
-    const { error: outboxError } = await supabase.from('email_outbox').upsert({
-      dedupe_key: `booking-confirmation:${appointment.id}`,
-      email_type: 'booking_confirmation',
-      recipient_email: appointment.client_email,
-      subject: `Booking confirmed - ${businessName}`,
-      text_body: text,
-      html_body: html,
-      status: 'pending',
-    }, { onConflict: 'dedupe_key', ignoreDuplicates: true })
-    if (outboxError) console.error('Could not queue fallback booking confirmation email:', outboxError.message)
+  if (
+    !appointment.confirmation_email_sent_at &&
+    !['Cancelled', 'Rejected'].includes(appointment.status) &&
+    businessName &&
+    appointment.client_email
+  ) {
+    const confirmationEmail = createCustomerBookingEmail({
+      id: appointment.id,
+      clientName: appointment.client_name,
+      clientEmail: appointment.client_email,
+      clientPhone: appointment.client_phone,
+      serviceName: appointment.service_name,
+      appointmentDate: appointment.appointment_date,
+      appointmentTime: appointment.appointment_time,
+    }, businessName, cancellationUrl)
+    if (confirmationEmail) {
+      const delivery = await enqueueAndSendEmail(supabase, {
+        dedupeKey: `booking-confirmation:${appointment.id}`,
+        type: 'booking_confirmation',
+        email: confirmationEmail,
+        appointmentId: appointment.id,
+      })
+      if (!delivery.sent) {
+        console.error('Fallback booking confirmation email is queued for retry:', delivery.error ?? 'Another delivery is in progress.')
+      }
+    }
   }
 
   return Response.json({

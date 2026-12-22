@@ -1,8 +1,12 @@
 import { randomUUID } from 'node:crypto'
 import { createClient } from '@supabase/supabase-js'
 import {
+  createCustomerCancellationEmail,
   type BookingAlertDetails,
 } from '@/lib/booking-alerts'
+import { enqueueAndSendEmail } from '@/lib/email-outbox'
+
+export const maxDuration = 30
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null
@@ -107,21 +111,21 @@ export async function POST(request: Request) {
     appointmentDate: appointment.appointment_date,
     appointmentTime: appointment.appointment_time,
   }
-  const text = `Your booking with ${business.business_name} has been cancelled.\n\nBooking reference: ${booking.id}\nService: ${booking.serviceName}\nDate and time: ${booking.appointmentDate} at ${booking.appointmentTime}\n\nNo refund is issued automatically. Contact Booka support to request a refund for this paid booking.`
-  const html = `<p>Your booking with <strong>${business.business_name}</strong> has been cancelled.</p><ul><li>Booking reference: ${booking.id}</li><li>Service: ${booking.serviceName}</li><li>Date and time: ${booking.appointmentDate} at ${booking.appointmentTime}</li></ul><p>No refund is issued automatically. Contact Booka support to request a refund for this paid booking.</p>`
-  const { error: outboxError } = await serviceClient.from('email_outbox').upsert({
-    dedupe_key: `booking-cancellation:${booking.id}:owner`,
-    email_type: 'booking_cancellation',
-    recipient_email: booking.clientEmail,
-    subject: `Booking cancelled - ${business.business_name}`,
-    text_body: text,
-    html_body: html,
-    status: 'pending',
-  }, { onConflict: 'dedupe_key', ignoreDuplicates: true })
-  if (outboxError) console.error('Could not queue owner-cancellation email:', outboxError.message)
+  const cancellationEmail = createCustomerCancellationEmail(booking, business.business_name)
+  const delivery = cancellationEmail
+    ? await enqueueAndSendEmail(serviceClient, {
+        dedupeKey: `booking-cancellation:${booking.id}:owner`,
+        type: 'booking_cancellation',
+        email: cancellationEmail,
+      })
+    : { sent: false, error: 'Booking is missing a customer email address.' }
+  if (!delivery.sent) {
+    console.error('Owner-cancellation email is queued for retry:', delivery.error ?? 'Another delivery is in progress.')
+  }
 
   return Response.json({
     cancelled: true,
     alreadyCancelled: false,
+    customerEmailFailed: 'error' in delivery,
   })
 }

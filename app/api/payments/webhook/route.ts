@@ -5,14 +5,16 @@ import {
   getCancellationDeadline,
 } from '@/lib/booking-cancellation'
 import {
-  sendCustomerBookingEmail,
+  createCustomerBookingEmail,
   sendOwnerBookingAlerts,
   type BookingAlertBusiness,
   type BookingAlertDetails,
 } from '@/lib/booking-alerts'
+import { enqueueAndSendEmail } from '@/lib/email-outbox'
 import { verifyPaystackWebhookSignature } from '@/lib/paystack'
 
 export const runtime = 'nodejs'
+export const maxDuration = 30
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null
@@ -155,21 +157,22 @@ async function processBookingPayment(
   }
   const alertErrors = await sendOwnerBookingAlerts('new', alertBooking, alertBusiness)
   if (alertErrors.length > 0) console.error('Could not send all booking owner alerts:', alertErrors)
-  const cancelText = cancellationUrl
-    ? `To cancel, visit: ${cancellationUrl}\nYour cancellation link is valid until the cancellation deadline. No refund is issued automatically. Contact Booka support to request a refund for this paid booking.`
-    : `The online cancellation window has closed. Contact ${business.business_name} directly if you need to change your booking.`
-  const text = `Your booking with ${business.business_name} is confirmed.\n\nService: ${alertBooking.serviceName}\nDate and time: ${alertBooking.appointmentDate} at ${alertBooking.appointmentTime}\nBooking reference: ${alertBooking.id}\n\n${cancelText}`
-  const html = `<p>Your booking with <strong>${business.business_name}</strong> is confirmed.</p><ul><li>Service: ${alertBooking.serviceName}</li><li>Date and time: ${alertBooking.appointmentDate} at ${alertBooking.appointmentTime}</li><li>Booking reference: ${alertBooking.id}</li></ul><p>${cancelText.replace(/\n/g, '<br>')}</p>`
-  const { error: outboxError } = await supabase.from('email_outbox').upsert({
-    dedupe_key: `booking-confirmation:${createdData.id}`,
-    email_type: 'booking_confirmation',
-    recipient_email: alertBooking.clientEmail,
-    subject: `Booking confirmed - ${business.business_name}`,
-    text_body: text,
-    html_body: html,
-    status: 'pending',
-  }, { onConflict: 'dedupe_key', ignoreDuplicates: true })
-  if (outboxError) console.error('Could not queue booking confirmation email:', outboxError.message)
+  const confirmationEmail = createCustomerBookingEmail(
+    alertBooking,
+    business.business_name,
+    cancellationUrl
+  )
+  if (confirmationEmail) {
+    const delivery = await enqueueAndSendEmail(supabase, {
+      dedupeKey: `booking-confirmation:${createdData.id}`,
+      type: 'booking_confirmation',
+      email: confirmationEmail,
+      appointmentId: createdData.id,
+    })
+    if (!delivery.sent) {
+      console.error('Booking confirmation email is queued for retry:', delivery.error ?? 'Another delivery is in progress.')
+    }
+  }
 }
 
 async function processSubscriptionPayment(
