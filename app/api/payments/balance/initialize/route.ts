@@ -1,5 +1,9 @@
 import { createClient } from '@supabase/supabase-js'
-import { getPaystackCheckoutUrl, paystackRequest } from '@/lib/paystack'
+import {
+  getPaystackCheckoutUrl,
+  PAYSTACK_FEE_BEARER,
+  paystackRequest,
+} from '@/lib/paystack'
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null
@@ -67,7 +71,6 @@ export async function POST(request: Request) {
   const subaccountCode = preparedData.paystack_subaccount_code
   const amount = preparedData.balance_due_kobo
   const platformFeePercent = Number(preparedData.platform_fee_percent)
-  const feeBearer = preparedData.fee_bearer
 
   if (typeof paymentUrl === 'string' && paymentUrl.length > 0) {
     try {
@@ -88,8 +91,7 @@ export async function POST(request: Request) {
     amount <= 0 ||
     !Number.isFinite(platformFeePercent) ||
     platformFeePercent < 0 ||
-    platformFeePercent > 100 ||
-    (feeBearer !== 'account' && feeBearer !== 'subaccount')
+    platformFeePercent > 100
   ) {
     return Response.json({ error: 'The booking has incomplete balance payment details.' }, { status: 503 })
   }
@@ -114,10 +116,7 @@ export async function POST(request: Request) {
         currency: 'NGN',
         reference,
         subaccount: subaccountCode,
-        ...(platformFeePercent > 0
-          ? { transaction_charge: Math.round(amount * platformFeePercent / 100) }
-          : {}),
-        bearer: feeBearer,
+        bearer: PAYSTACK_FEE_BEARER,
         callback_url: successUrl.toString(),
         metadata: {
           booka_balance: {

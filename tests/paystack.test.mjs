@@ -2,8 +2,12 @@ import assert from 'node:assert/strict'
 import { createHmac } from 'node:crypto'
 import { afterEach, beforeEach, test } from 'node:test'
 import {
+  calculatePlatformFeeKobo,
+  getEffectivePlatformFeePercent,
   getPaystackCheckoutUrl,
   getPaystackSecret,
+  hasActiveMonthlySubscription,
+  PAYSTACK_FEE_BEARER,
   paystackRequest,
   PaystackApiError,
   verifyPaystackWebhookSignature,
@@ -39,6 +43,28 @@ test('accepts only secure Paystack checkout links', () => {
   assert.throws(() => getPaystackCheckoutUrl('https://example.com/abc123'))
   assert.throws(() => getPaystackCheckoutUrl('https://user:pass@checkout.paystack.com/abc123'))
   assert.throws(() => getPaystackCheckoutUrl('not a url'))
+})
+
+test('charges Paystack processing fees to the business subaccount', () => {
+  assert.equal(PAYSTACK_FEE_BEARER, 'subaccount')
+})
+
+test('calculates the Booka fee from the full booking value', () => {
+  assert.equal(calculatePlatformFeeKobo(1_000_000, 15), 150_000)
+  assert.equal(calculatePlatformFeeKobo(300_000, 15), 45_000)
+  assert.throws(() => calculatePlatformFeeKobo(0, 3))
+})
+
+test('uses the lower fee only for active subscriptions', () => {
+  const activeUntil = new Date(Date.now() + 60_000).toISOString()
+  assert.equal(hasActiveMonthlySubscription('monthly_subscription', 'active', activeUntil), true)
+  assert.equal(hasActiveMonthlySubscription('payg', 'active', activeUntil), false)
+  assert.equal(hasActiveMonthlySubscription('monthly_subscription', 'inactive', activeUntil), false)
+  assert.equal(hasActiveMonthlySubscription('monthly_subscription', 'active', '2000-01-01T00:00:00Z'), false)
+  assert.equal(getEffectivePlatformFeePercent('monthly_subscription', 'active', activeUntil, 15, 10), 10)
+  assert.equal(getEffectivePlatformFeePercent('payg', 'active', activeUntil, 15, 10), 15)
+  assert.equal(getEffectivePlatformFeePercent('monthly_subscription', 'inactive', activeUntil, 15, 10), 15)
+  assert.equal(getEffectivePlatformFeePercent('monthly_subscription', 'active', '2000-01-01T00:00:00Z', 15, 10), 15)
 })
 
 test('verifies a webhook signature against the exact raw payload', () => {

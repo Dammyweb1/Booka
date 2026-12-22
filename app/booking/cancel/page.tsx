@@ -67,7 +67,7 @@ export default function CancelBookingPage() {
                 : ownerNotificationFailed
                   ? 'Your booking is cancelled, but we could not notify the business automatically. Please contact them to confirm.'
                   : 'The business has been notified.'}{' '}
-              Cancelling does not automatically refund your deposit; contact the business about any refund.
+              No refund is issued automatically. Contact Booka support to request a refund for this paid booking.
             </p>
             {ownerNotificationFailed && (
               <p role="status" className="mt-4 rounded-xl bg-[#fff5e8] px-4 py-3 text-xs leading-5 text-[#8a642c]">
@@ -87,7 +87,7 @@ export default function CancelBookingPage() {
             </div>
             <h1 className="mt-5 text-2xl font-semibold tracking-[-.04em]">Cancel this booking?</h1>
             <p className="mt-2 text-sm leading-6 text-[#756f69]">
-              This will cancel the appointment and notify the business. Any deposit refund must be arranged with the business separately.
+              This will cancel the appointment and notify the business. No refund is issued automatically; contact Booka support to request a refund for this paid booking.
             </p>
             {errorMessage && (
               <p role="alert" className="mt-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs leading-5 text-red-700">

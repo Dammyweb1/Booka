@@ -7,6 +7,8 @@ import { createAdminSupabaseClient as createSupabaseClient } from '@/lib/supabas
 
 interface PlatformSettings {
   default_platform_fee_percent: number
+  subscription_monthly_fee_kobo: number
+  subscription_transaction_fee_percent: number
   booking_deposit_percent: number
   maintenance_mode: boolean
   updated_at: string
@@ -16,6 +18,8 @@ interface PlatformSettings {
 export default function AdminPlatformSettingsPage() {
   const [settings, setSettings] = useState<PlatformSettings | null>(null)
   const [platformFee, setPlatformFee] = useState('')
+  const [subscriptionMonthlyFee, setSubscriptionMonthlyFee] = useState('')
+  const [subscriptionTransactionFee, setSubscriptionTransactionFee] = useState('')
   const [depositPercent, setDepositPercent] = useState('')
   const [maintenanceMode, setMaintenanceMode] = useState(false)
   const [isLoading, setIsLoading] = useState(true)
@@ -37,6 +41,8 @@ export default function AdminPlatformSettingsPage() {
         if (active) {
           setSettings(current)
           setPlatformFee(String(current.default_platform_fee_percent))
+          setSubscriptionMonthlyFee(String(Number(current.subscription_monthly_fee_kobo) / 100))
+          setSubscriptionTransactionFee(String(current.subscription_transaction_fee_percent))
           setDepositPercent(String(current.booking_deposit_percent))
           setMaintenanceMode(current.maintenance_mode)
         }
@@ -58,12 +64,19 @@ export default function AdminPlatformSettingsPage() {
   const handleSave = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     const nextPlatformFee = Number(platformFee)
+    const nextSubscriptionMonthlyFee = Number(subscriptionMonthlyFee)
+    const nextSubscriptionTransactionFee = Number(subscriptionTransactionFee)
     const nextDepositPercent = Number(depositPercent)
 
     if (
       !Number.isFinite(nextPlatformFee) ||
       nextPlatformFee < 0 ||
       nextPlatformFee > 100 ||
+      !Number.isFinite(nextSubscriptionMonthlyFee) ||
+      nextSubscriptionMonthlyFee <= 0 ||
+      !Number.isFinite(nextSubscriptionTransactionFee) ||
+      nextSubscriptionTransactionFee < 0 ||
+      nextSubscriptionTransactionFee > 100 ||
       !Number.isFinite(nextDepositPercent) ||
       nextDepositPercent < 1 ||
       nextDepositPercent > 100
@@ -79,6 +92,8 @@ export default function AdminPlatformSettingsPage() {
       const supabase = createSupabaseClient()
       const { data, error } = await supabase.rpc('admin_update_platform_settings', {
         p_default_platform_fee_percent: nextPlatformFee,
+        p_subscription_monthly_fee_kobo: Math.round(nextSubscriptionMonthlyFee * 100),
+        p_subscription_transaction_fee_percent: nextSubscriptionTransactionFee,
         p_booking_deposit_percent: nextDepositPercent,
         p_maintenance_mode: maintenanceMode,
       })
@@ -88,6 +103,8 @@ export default function AdminPlatformSettingsPage() {
       if (!saved) throw new Error('Settings were not returned after saving.')
       setSettings(saved)
       setPlatformFee(String(saved.default_platform_fee_percent))
+      setSubscriptionMonthlyFee(String(Number(saved.subscription_monthly_fee_kobo) / 100))
+      setSubscriptionTransactionFee(String(saved.subscription_transaction_fee_percent))
       setDepositPercent(String(saved.booking_deposit_percent))
       setMaintenanceMode(saved.maintenance_mode)
       setSuccessMessage('Platform settings saved.')
@@ -101,6 +118,8 @@ export default function AdminPlatformSettingsPage() {
   const resetChanges = () => {
     if (!settings) return
     setPlatformFee(String(settings.default_platform_fee_percent))
+    setSubscriptionMonthlyFee(String(Number(settings.subscription_monthly_fee_kobo) / 100))
+    setSubscriptionTransactionFee(String(settings.subscription_transaction_fee_percent))
     setDepositPercent(String(settings.booking_deposit_percent))
     setMaintenanceMode(settings.maintenance_mode)
     setErrorMessage('')
@@ -122,6 +141,59 @@ export default function AdminPlatformSettingsPage() {
             Review audit log <ArrowUpRight className="size-3.5" />
           </Link>
         </div>
+      </div>
+
+      <div>
+        <label htmlFor="subscription-monthly-fee" className="block text-xs font-medium text-[#1e1c1a]">
+          Monthly subscription fee
+        </label>
+        <div className="relative mt-2">
+          <input
+            id="subscription-monthly-fee"
+            type="number"
+            min="1"
+            step="100"
+            required
+            disabled={isLoading || !settings}
+            value={subscriptionMonthlyFee}
+            onChange={(event) => {
+              setSubscriptionMonthlyFee(event.target.value)
+              setSuccessMessage('')
+            }}
+            className="h-12 w-full rounded-xl border border-[#ded8cf] bg-[#faf8f5] px-3.5 pr-10 font-mono text-sm outline-none focus:border-[#c0593c] disabled:opacity-60"
+          />
+          <span className="absolute right-3 top-3.5 text-xs text-[#756f69]">NGN</span>
+        </div>
+        <p className="mt-2 text-[11px] text-[#756f69]">
+          Charged once per subscription month.
+        </p>
+      </div>
+
+      <div>
+        <label htmlFor="subscription-transaction-fee" className="block text-xs font-medium text-[#1e1c1a]">
+          Subscription booking fee
+        </label>
+        <div className="relative mt-2">
+          <input
+            id="subscription-transaction-fee"
+            type="number"
+            min="0"
+            max="100"
+            step="0.1"
+            required
+            disabled={isLoading || !settings}
+            value={subscriptionTransactionFee}
+            onChange={(event) => {
+              setSubscriptionTransactionFee(event.target.value)
+              setSuccessMessage('')
+            }}
+            className="h-12 w-full rounded-xl border border-[#ded8cf] bg-[#faf8f5] px-3.5 pr-9 font-mono text-sm outline-none focus:border-[#c0593c] disabled:opacity-60"
+          />
+          <span className="absolute right-3 top-3.5 text-xs text-[#756f69]">%</span>
+        </div>
+        <p className="mt-2 text-[11px] text-[#756f69]">
+          Applied to the full booking value for active subscribers.
+        </p>
       </div>
 
       {errorMessage && (

@@ -114,7 +114,7 @@ export default function BusinessBookingPage() {
           .rpc('get_public_business_by_slug', { p_slug: rawSlug })
         if (error) throw error
         if (!data) {
-          setLoadError('This business could not be found.')
+          setLoadError('This booking page is not currently available.')
           return
         }
 
@@ -155,6 +155,7 @@ export default function BusinessBookingPage() {
           return
         }
         const loadedServices = result.services
+          .filter((service) => service.category !== 'general')
           .map((service) => ({
             id: service.id,
             name: service.name,
@@ -373,6 +374,7 @@ export default function BusinessBookingPage() {
   const depositPaidKobo = totalServicePrice * 30
   const formatNairaKobo = (amountKobo: number) =>
     `₦${(amountKobo / 100).toLocaleString('en-NG', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+
   const handleToggleBookableAddon = (addon: BookableAddon) => {
     const key = JSON.stringify([addon.serviceId, addon.id])
     setSelectedAddonKeys((current) =>
@@ -1063,7 +1065,7 @@ export default function BusinessBookingPage() {
                       Cancel this booking
                     </a>
                     <p className="mt-2 text-center text-[10px] leading-4 text-[#8c847c]">
-                      Online cancellation closes at the policy cutoff. Deposits are not automatically refunded.
+                      Online cancellation closes at the policy cutoff. No refund is issued automatically; contact Booka support to request one.
                     </p>
                   </div>
                 )}

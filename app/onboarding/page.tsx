@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { ArrowRight, Check, ChevronLeft, Eye, EyeOff, Scissors, Sparkles, Upload, Wand2 } from 'lucide-react'
@@ -10,6 +10,16 @@ import { saveBusinessLogo } from '@/lib/supabase-data'
 import { cn, generateBusinessId, generateUniqueSlug } from '@/lib/utils'
 
 const duplicateEmailMessage = 'This email is already registered. Use another email address or log in to your existing account.'
+
+type PricingSettings = {
+  paygFeePercent: number
+  subscriptionMonthlyFeeKobo: number
+  subscriptionTransactionFeePercent: number
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null
+}
 
 async function checkBusinessEmailAvailability(email: string) {
   const response = await fetch('/api/onboarding/check-email', {
@@ -57,7 +67,7 @@ async function checkBusinessEmailAvailability(email: string) {
 
 export default function OnboardingPage() {
   const router = useRouter()
-  const [step, setStep] = useState<1 | 2 | 3 | 4>(1)
+  const [step, setStep] = useState<1 | 2 | 3 | 4 | 5>(1)
   const [showPassword, setShowPassword] = useState(false)
   const [showConfirmPassword, setShowConfirmPassword] = useState(false)
   const [businessData, setBusinessData] = useState({
@@ -72,6 +82,11 @@ export default function OnboardingPage() {
     logoUrl: '',
   })
   const [selectedServices, setSelectedServices] = useState<string[]>([])
+  const [selectedPricingPlan, setSelectedPricingPlan] = useState<'payg'>('payg')
+  const [pricingSettings, setPricingSettings] = useState<PricingSettings | null>(null)
+  const [pricingSettingsError, setPricingSettingsError] = useState('')
+  const [pricingSettingsAttempt, setPricingSettingsAttempt] = useState(0)
+  const [isLoadingPricingSettings, setIsLoadingPricingSettings] = useState(false)
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [isCheckingEmail, setIsCheckingEmail] = useState(false)
   const [submitError, setSubmitError] = useState('')
@@ -80,6 +95,69 @@ export default function OnboardingPage() {
   const [confirmationResendMessage, setConfirmationResendMessage] = useState('')
   const [registrationMessage, setRegistrationMessage] = useState('')
   const [logoNeedsUpload, setLogoNeedsUpload] = useState(false)
+
+  useEffect(() => {
+    if (step !== 4) return
+
+    let active = true
+    const loadPricingSettings = async () => {
+      setIsLoadingPricingSettings(true)
+      setPricingSettings(null)
+      setPricingSettingsError('')
+      try {
+        const response = await fetch('/api/onboarding/pricing', { cache: 'no-store' })
+        let result: unknown
+        try {
+          result = await response.json()
+        } catch {
+          throw new Error('Could not load pricing options. Please try again.')
+        }
+
+        if (!response.ok) {
+          const message = isRecord(result) && typeof result.error === 'string'
+            ? result.error
+            : 'Could not load pricing options. Please try again.'
+          throw new Error(message)
+        }
+
+        if (
+          !isRecord(result) ||
+          typeof result.paygFeePercent !== 'number' ||
+          !Number.isFinite(result.paygFeePercent) ||
+          result.paygFeePercent < 0 ||
+          result.paygFeePercent > 100 ||
+          typeof result.subscriptionMonthlyFeeKobo !== 'number' ||
+          !Number.isSafeInteger(result.subscriptionMonthlyFeeKobo) ||
+          result.subscriptionMonthlyFeeKobo <= 0 ||
+          typeof result.subscriptionTransactionFeePercent !== 'number' ||
+          !Number.isFinite(result.subscriptionTransactionFeePercent) ||
+          result.subscriptionTransactionFeePercent < 0 ||
+          result.subscriptionTransactionFeePercent > 100
+        ) {
+          throw new Error('Pricing options are unavailable. Please try again later.')
+        }
+
+        if (active) {
+          setPricingSettings({
+            paygFeePercent: result.paygFeePercent,
+            subscriptionMonthlyFeeKobo: result.subscriptionMonthlyFeeKobo,
+            subscriptionTransactionFeePercent: result.subscriptionTransactionFeePercent,
+          })
+        }
+      } catch (error) {
+        if (active) {
+          setPricingSettingsError(
+            error instanceof Error ? error.message : 'Could not load pricing options. Please try again.'
+          )
+        }
+      } finally {
+        if (active) setIsLoadingPricingSettings(false)
+      }
+    }
+
+    void loadPricingSettings()
+    return () => { active = false }
+  }, [step, pricingSettingsAttempt])
 
   const serviceOptions = [
     { name: 'Barbing', detail: 'Cuts, fades & grooming', icon: Scissors },
@@ -121,7 +199,6 @@ export default function OnboardingPage() {
         },
       })
       if (error) throw error
-      setConfirmationResendMessage('Supabase accepted the resend request. Check your inbox and spam folder.')
     } catch (error) {
       console.error('Confirmation email resend failed:', error)
       setConfirmationResendMessage(
@@ -153,6 +230,11 @@ export default function OnboardingPage() {
     ) {
       setSubmitError('Choose at least one supported service: Barbing, Spa, or Hair dressing.')
       setStep(3)
+      return
+    }
+    if (selectedPricingPlan !== 'payg') {
+      setSubmitError('Choose a pricing plan before completing registration.')
+      setStep(4)
       return
     }
 
@@ -189,6 +271,7 @@ export default function OnboardingPage() {
             phone: businessData.phone.trim(),
             address: businessData.address.trim(),
             selected_services: selectedServices,
+            pricing_plan: selectedPricingPlan,
           },
         },
       })
@@ -221,6 +304,10 @@ export default function OnboardingPage() {
       } else if (businessData.logoUrl) {
         try {
           window.localStorage.setItem(`booka:pending-logo:${uniqueId}`, businessData.logoUrl)
+          window.localStorage.setItem(
+            `booka:pending-logo-email:${email.toLowerCase()}`,
+            businessData.logoUrl
+          )
         } catch (error) {
           console.error('Could not preserve the onboarding logo until login:', error)
           needsManualLogoUpload = true
@@ -235,7 +322,7 @@ export default function OnboardingPage() {
       setConfirmationRequired(!data.session)
       setLogoNeedsUpload(needsManualLogoUpload)
       setBusinessData((current) => ({ ...current, password: '', confirmPassword: '' }))
-      setStep(4)
+      setStep(5)
     } catch (error) {
       console.error('Account registration failed:', error)
       setSubmitError(error instanceof Error ? error.message : 'Could not create your account. Check your connection and try again.')
@@ -254,7 +341,8 @@ export default function OnboardingPage() {
             {step === 1 && '01 / Registration'}
             {step === 2 && '02 / Profile & Security'}
             {step === 3 && '03 / Services'}
-            {step === 4 && '04 / Complete'}
+            {step === 4 && '04 / Pricing plan'}
+            {step === 5 && '05 / Complete'}
           </p>
           <h1 className="mt-5 max-w-[390px] text-5xl lg:text-6xl font-medium leading-[.95] tracking-[-.07em]">
             Build your <em className="font-serif not-italic text-[#e89b80]">place</em> on Booka.
@@ -262,8 +350,9 @@ export default function OnboardingPage() {
           <p className="mt-5 max-w-[360px] text-sm lg:text-base leading-6 lg:leading-7 text-white/60">
             {step === 1 && 'Set up your details and let customers discover your services with confidence.'}
             {step === 2 && 'Upload your business logo, contact details, and secure your owner account.'}
-            {step === 3 && 'Choose the services you offer to start accepting appointments immediately.'}
-            {step === 4 && 'Your registration is complete. Log in to continue to your Booka backoffice.'}
+            {step === 3 && 'Choose your services, then select a plan before your booking page goes live.'}
+            {step === 4 && 'Choose how you want Booka to charge for your bookings.'}
+            {step === 5 && 'Your registration is complete. Log in to continue to your Booka backoffice.'}
           </p>
         </div>
         <div className="flex items-center gap-3 text-xs text-white/40">
@@ -278,11 +367,12 @@ export default function OnboardingPage() {
         <div className="flex items-center justify-between px-6 py-4 lg:px-10 lg:py-5">
           <div className="flex items-center gap-2">
             <Logo className="sm:hidden" />
-            {step !== 4 && (
+            {step !== 5 && (
               <button
                 onClick={() => {
                   if (step === 2) setStep(1)
                   else if (step === 3) setStep(2)
+                  else if (step === 4) setStep(3)
                   else router.push('/')
                 }}
                 className="hidden items-center gap-1.5 text-sm font-semibold text-[#1e1c1a] transition hover:text-[#d46b4f] sm:inline-flex"
@@ -292,7 +382,7 @@ export default function OnboardingPage() {
             )}
           </div>
           <div className="flex items-center gap-4 text-sm text-[#8c847c]">
-            <span className="hidden sm:inline">Step {step} of 4</span>
+            <span className="hidden sm:inline">Step {step} of 5</span>
             <span className="hidden text-xs sm:inline">·</span>
             <span>
               <span className="hidden sm:inline">Already have an account?{' '}</span>
@@ -311,6 +401,7 @@ export default function OnboardingPage() {
             <span className={cn('h-1.5 w-16 rounded-full transition-colors', step >= 2 ? 'bg-[#d46b4f]' : 'bg-[#ded8cf]')} />
             <span className={cn('h-1.5 w-16 rounded-full transition-colors', step >= 3 ? 'bg-[#d46b4f]' : 'bg-[#ded8cf]')} />
             <span className={cn('h-1.5 w-16 rounded-full transition-colors', step >= 4 ? 'bg-[#d46b4f]' : 'bg-[#ded8cf]')} />
+            <span className={cn('h-1.5 w-16 rounded-full transition-colors', step >= 5 ? 'bg-[#d46b4f]' : 'bg-[#ded8cf]')} />
           </div>
 
           {submitError && (
@@ -579,7 +670,7 @@ export default function OnboardingPage() {
             </div>
           )}
 
-          {/* STEP 3: SERVICES (LAST ONBOARDING PAGE) */}
+          {/* STEP 3: SERVICES */}
           {step === 3 && (
             <div className="space-y-4">
               <div>
@@ -644,18 +735,118 @@ export default function OnboardingPage() {
                 </button>
                 <button
                   type="button"
-                  disabled={selectedServices.length === 0 || isSubmitting || confirmationRequired}
-                  onClick={handleComplete}
+                  disabled={selectedServices.length === 0}
+                  onClick={() => {
+                    setSubmitError('')
+                    setStep(4)
+                  }}
                   className="flex-1 inline-flex items-center justify-center gap-2 rounded-full bg-[#1e1c1a] px-6 py-3.5 text-sm font-semibold text-white transition hover:bg-[#d46b4f] disabled:opacity-40"
                 >
-                  {isSubmitting ? 'Creating account...' : confirmationRequired ? 'Account created' : 'Complete registration'}
-                  {!isSubmitting && !confirmationRequired && <ArrowRight size={15} />}
+                  Choose pricing plan <ArrowRight size={15} />
                 </button>
               </div>
             </div>
           )}
 
           {step === 4 && (
+            <div className="space-y-4">
+              <div>
+                <p className="eyebrow text-[#d46b4f]">04 / Pricing plan</p>
+                <h2 className="mt-2 text-3xl lg:text-4xl font-medium tracking-[-.06em]">Choose how you want to pay.</h2>
+                <p className="mt-1 text-sm text-[#756f69]">
+                  Select the plan that works best for your business. No plan is selected for you.
+                </p>
+              </div>
+
+              {pricingSettingsError && (
+                <div className="rounded-xl bg-[#fff0eb] px-4 py-3 text-sm text-[#a9432e]">
+                  <p role="alert">{pricingSettingsError}</p>
+                  <button
+                    type="button"
+                    onClick={() => setPricingSettingsAttempt((attempt) => attempt + 1)}
+                    className="mt-2 font-semibold underline"
+                  >
+                    Try again
+                  </button>
+                </div>
+              )}
+
+              {isLoadingPricingSettings && (
+                <p role="status" className="rounded-xl bg-white px-4 py-3 text-sm text-[#756f69]">
+                  Loading current pricing...
+                </p>
+              )}
+
+              {pricingSettings && (
+                <fieldset className="grid gap-3">
+                  <legend className="sr-only">Choose a pricing plan</legend>
+                  <label
+                    className={cn(
+                      'flex cursor-pointer items-start gap-3 rounded-2xl border p-4 transition',
+                      selectedPricingPlan === 'payg'
+                        ? 'border-[#d46b4f] bg-[#fff8f5] shadow-[0_8px_20px_rgba(212,107,79,.10)]'
+                        : 'border-[#ded8cf] bg-white hover:border-[#caa08f]'
+                    )}
+                  >
+                    <input
+                      type="radio"
+                      name="pricing-plan"
+                      value="payg"
+                      checked={selectedPricingPlan === 'payg'}
+                      onChange={() => setSelectedPricingPlan('payg')}
+                      className="mt-1 accent-[#d46b4f]"
+                    />
+                    <span>
+                      <span className="block text-sm font-semibold">Pay as you go</span>
+                      <span className="mt-1 block text-xs leading-5 text-[#756f69]">
+                        {pricingSettings.paygFeePercent}% of each booking. No monthly subscription.
+                      </span>
+                    </span>
+                  </label>
+                  <div className="rounded-2xl border border-[#ded8cf] bg-[#fbfaf7] p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="block text-sm font-semibold text-[#1e1c1a]">Monthly subscription</span>
+                      <span className="rounded-full bg-[#f1ece5] px-2.5 py-0.5 text-[11px] font-semibold text-[#756f69]">
+                        On demand
+                      </span>
+                    </div>
+                    <p className="mt-1 text-xs leading-5 text-[#756f69]">
+                      ₦{(pricingSettings.subscriptionMonthlyFeeKobo / 100).toLocaleString('en-NG')} per month plus {pricingSettings.subscriptionTransactionFeePercent}% per booking.
+                    </p>
+                    <p className="mt-2 text-xs leading-5 text-[#756f69]">
+                      Monthly subscriptions are available on demand. Contact{' '}
+                      <a href="mailto:support@booka.com?subject=Monthly%20Subscription%20Request" className="font-semibold text-[#d46b4f] underline">
+                        Booka support
+                      </a>{' '}
+                      or open a support ticket in your dashboard to request one.
+                    </p>
+                  </div>
+                </fieldset>
+              )}
+
+              <div className="pt-2 flex gap-3">
+                <button
+                  type="button"
+                  onClick={() => setStep(3)}
+                  disabled={isSubmitting}
+                  className="rounded-full border border-[#ded8cf] px-5 py-3 text-sm font-semibold transition hover:bg-white disabled:opacity-50"
+                >
+                  Back
+                </button>
+                <button
+                  type="button"
+                  disabled={!pricingSettings || isLoadingPricingSettings || Boolean(pricingSettingsError) || !selectedPricingPlan || isSubmitting}
+                  onClick={handleComplete}
+                  className="flex-1 inline-flex items-center justify-center gap-2 rounded-full bg-[#1e1c1a] px-6 py-3.5 text-sm font-semibold text-white transition hover:bg-[#d46b4f] disabled:opacity-40"
+                >
+                  {isSubmitting ? 'Creating account...' : 'Complete registration'}
+                  {!isSubmitting && <ArrowRight size={15} />}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {step === 5 && (
             <div className="rounded-[28px] border border-[#e5ddd4] bg-[#fffdf9] p-7 text-center shadow-sm sm:p-10">
               <div className="mx-auto grid size-16 place-items-center rounded-[22px] bg-[#e7f2ea] text-[#528361]">
                 <Check size={28} />

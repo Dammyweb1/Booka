@@ -242,4 +242,8 @@ export const INITIAL_SETTINGS: BusinessSettings = {
   autoConfirm: true,
   emailAlerts: true,
   cancellationWindow: '24 hours before appointment',
+  pricingPlan: null,
+  subscriptionStatus: 'inactive',
+  subscriptionMonthlyFeeKobo: 1_000_000,
+  subscriptionTransactionFeePercent: 10,
 }

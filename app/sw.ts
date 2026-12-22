@@ -52,6 +52,9 @@ const privatePageCaches = new Set([
   'cross-origin',
 ])
 
+const workerVersion = 'ticket-modal-v1'
+console.info(`[Booka PWA] Worker ${workerVersion}`)
+
 // Remove page/API responses cached by older workers so another account cannot see them.
 self.addEventListener('activate', (event) => {
   event.waitUntil(

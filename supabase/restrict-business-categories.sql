@@ -57,6 +57,9 @@ begin
   ) or (
     new.category = 'hair'
     and lower(regexp_replace(new.name, '[^a-z]', '', 'g')) = 'hairdressing'
+  ) or (
+    new.category = 'general'
+    and length(trim(new.name)) > 0
   ) then
     return new;
   end if;
@@ -68,7 +71,7 @@ begin
     end if;
   end if;
 
-  raise exception 'Only Barbing, Spa, and Hair dressing categories can be added.';
+  raise exception 'Only the supported core categories or named custom services can be added.';
 end;
 $$;
 

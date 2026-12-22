@@ -1,6 +1,7 @@
 'use client'
 
-import { FormEvent, useEffect, useState } from 'react'
+import { FormEvent, useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import {
   AlertTriangle,
   Building2,
@@ -104,6 +105,9 @@ export default function AdminSupportPage() {
   const [customerPhone, setCustomerPhone] = useState('')
   const [currentAdminId, setCurrentAdminId] = useState<string | null>(null)
   const [resolutionDrafts, setResolutionDrafts] = useState<Record<number, string>>({})
+  const [selectedTicketId, setSelectedTicketId] = useState<number | null>(null)
+  const ticketDialogRef = useRef<HTMLDialogElement>(null)
+  const createDialogRef = useRef<HTMLDialogElement>(null)
   const [isLoading, setIsLoading] = useState(true)
   const [isSaving, setIsSaving] = useState(false)
   const [savingTicketId, setSavingTicketId] = useState<number | null>(null)
@@ -147,6 +151,24 @@ export default function AdminSupportPage() {
       active = false
     }
   }, [])
+
+  useEffect(() => {
+    const dialog = ticketDialogRef.current
+    if (selectedTicketId !== null && dialog && !dialog.open) {
+      dialog.showModal()
+    } else if (selectedTicketId === null && dialog?.open) {
+      dialog.close()
+    }
+  }, [selectedTicketId])
+
+  useEffect(() => {
+    const dialog = createDialogRef.current
+    if (isCreateOpen && dialog && !dialog.open) {
+      dialog.showModal()
+    } else if (!isCreateOpen && dialog?.open) {
+      dialog.close()
+    }
+  }, [isCreateOpen])
 
   const notifyBusinessOwner = async (payload: {
     event: 'created' | 'resolved'
@@ -285,6 +307,7 @@ export default function AdminSupportPage() {
   const urgentCount = tickets.filter((ticket) =>
     ticket.priority === 'urgent' && !['resolved', 'closed'].includes(ticket.status)
   ).length
+  const selectedTicket = tickets.find((ticket) => ticket.ticket_id === selectedTicketId) ?? null
 
   return (
     <div className="min-w-0 flex-1 p-4 text-[#1e1c1a] sm:p-8 lg:p-10">
@@ -307,12 +330,15 @@ export default function AdminSupportPage() {
           </button>
           <button
             type="button"
-            onClick={() => setIsCreateOpen((open) => !open)}
+            onClick={() => {
+              setSelectedTicketId(null)
+              setIsCreateOpen(true)
+            }}
             aria-expanded={isCreateOpen}
             className="inline-flex h-10 items-center justify-center gap-2 rounded-xl bg-[#1e1c1a] px-4 text-xs font-semibold text-white transition hover:bg-[#c0593c]"
           >
-            {isCreateOpen ? <X className="size-3.5" /> : <Plus className="size-3.5" />}
-            {isCreateOpen ? 'Close form' : 'New ticket'}
+            <Plus className="size-3.5" />
+            New ticket
           </button>
         </div>
       </header>
@@ -350,16 +376,41 @@ export default function AdminSupportPage() {
         ))}
       </section>
 
-      {isCreateOpen && (
-        <form onSubmit={createTicket} className="mt-6 rounded-2xl border border-[#ded8cf] bg-white p-5 shadow-sm sm:p-6">
-          <div className="mb-5 flex items-start justify-between gap-4 border-b border-[#f0ece4] pb-4">
-            <div>
-              <h2 className="text-sm font-semibold">Create support ticket</h2>
-              <p className="mt-1 text-xs text-[#756f69]">Capture the issue and link it to a studio or customer if known.</p>
+      {isCreateOpen && createPortal(
+        <dialog
+          ref={createDialogRef}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="create-ticket-title"
+          className="m-0 h-full max-h-none w-full max-w-none border-0 bg-transparent p-4 backdrop:bg-black/50 backdrop:backdrop-blur-[2px]"
+          onCancel={(event) => {
+            event.preventDefault()
+            if (!isSaving) setIsCreateOpen(false)
+          }}
+          onClick={(event) => {
+            if (event.target === event.currentTarget && !isSaving) setIsCreateOpen(false)
+          }}
+        >
+          <form
+            onSubmit={createTicket}
+            className="mx-auto flex max-h-[calc(100vh-2rem)] w-full max-w-3xl flex-col overflow-y-auto rounded-[28px] border border-[#ded8cf] bg-white p-5 shadow-2xl sm:p-6"
+          >
+            <div className="mb-5 flex items-start justify-between gap-4 border-b border-[#f0ece4] pb-4">
+              <div>
+                <h2 id="create-ticket-title" className="text-sm font-semibold">Create support ticket</h2>
+                <p className="mt-1 text-xs text-[#756f69]">Capture the issue and link it to a studio or customer if known.</p>
+              </div>
+              <button
+                type="button"
+                aria-label="Close create ticket form"
+                disabled={isSaving}
+                onClick={() => setIsCreateOpen(false)}
+                className="grid size-9 shrink-0 place-items-center rounded-full text-[#756f69] transition hover:bg-[#f1ece5] hover:text-[#1e1c1a] disabled:opacity-50"
+              >
+                <X className="size-4" />
+              </button>
             </div>
-            <TicketCheck className="size-5 shrink-0 text-[#c0593c]" />
-          </div>
-          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+            <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
             <label className="text-xs font-medium sm:col-span-2 xl:col-span-3">
               Subject
               <input required minLength={3} maxLength={160} value={subject} onChange={(event) => setSubject(event.target.value)} placeholder="Briefly describe the issue" className="mt-1.5 h-10 w-full rounded-xl border border-[#ded8cf] bg-[#faf8f5] px-3 text-xs outline-none transition focus:border-[#c0593c] focus:ring-4 focus:ring-[#c0593c]/10" />
@@ -396,13 +447,15 @@ export default function AdminSupportPage() {
               Issue details
               <textarea required minLength={3} maxLength={5000} rows={4} value={description} onChange={(event) => setDescription(event.target.value)} placeholder="Add the steps, impact, and any useful context." className="mt-1.5 w-full resize-y rounded-xl border border-[#ded8cf] bg-[#faf8f5] p-3 text-xs leading-relaxed outline-none focus:border-[#c0593c]" />
             </label>
-          </div>
-          <div className="mt-4 flex justify-end">
-            <button type="submit" disabled={isSaving} className="inline-flex h-10 items-center justify-center gap-2 rounded-xl bg-[#c0593c] px-4 text-xs font-semibold text-white transition hover:bg-[#a94931] disabled:cursor-wait disabled:opacity-50">
-              <Plus className="size-3.5" /> {isSaving ? 'Creating…' : 'Create ticket'}
-            </button>
-          </div>
-        </form>
+            </div>
+            <div className="mt-4 flex justify-end">
+              <button type="submit" disabled={isSaving} className="inline-flex h-10 items-center justify-center gap-2 rounded-xl bg-[#c0593c] px-4 text-xs font-semibold text-white transition hover:bg-[#a94931] disabled:cursor-wait disabled:opacity-50">
+                <Plus className="size-3.5" /> {isSaving ? 'Creating…' : 'Create ticket'}
+              </button>
+            </div>
+          </form>
+        </dialog>,
+        document.body
       )}
 
       <section className="mt-6 overflow-hidden rounded-2xl border border-[#ded8cf] bg-white shadow-sm">
@@ -469,12 +522,8 @@ export default function AdminSupportPage() {
         ) : (
           <div className="divide-y divide-[#f0ece4]">
             {visibleTickets.map((ticket) => {
-              const resolution = resolutionDrafts[ticket.ticket_id] ?? ticket.resolution ?? ''
-              const isSavingTicket = savingTicketId === ticket.ticket_id
-              const isAssignedToMe = currentAdminId !== null && ticket.assigned_admin_id === currentAdminId
-
               return (
-                <article key={ticket.ticket_id} className="grid gap-5 p-5 sm:p-6 xl:grid-cols-[minmax(0,1fr)_250px]">
+                <article key={ticket.ticket_id} className="flex flex-col gap-4 p-5 sm:flex-row sm:items-center sm:justify-between sm:p-6">
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="font-mono text-[10px] font-semibold text-[#8c847c]">#{ticket.ticket_id}</span>
@@ -482,95 +531,22 @@ export default function AdminSupportPage() {
                       <span className={`rounded-full px-2.5 py-1 text-[10px] font-semibold ${priorityStyles[ticket.priority]}`}>{priorityLabels[ticket.priority]} priority</span>
                       <span className="rounded-full border border-[#e5ddd4] px-2.5 py-1 text-[10px] font-medium text-[#756f69]">{categoryLabels[ticket.category]}</span>
                     </div>
-                    <h3 className="mt-3 text-sm font-semibold leading-5">{ticket.subject}</h3>
-                    <p className="mt-2 whitespace-pre-wrap text-xs leading-relaxed text-[#756f69]">{ticket.description}</p>
-
-                    <div className="mt-4 flex flex-wrap gap-x-4 gap-y-2 text-[11px] text-[#8c847c]">
+                    <h3 className="mt-3 truncate text-sm font-semibold leading-5">{ticket.subject}</h3>
+                    <p className="mt-1 truncate text-xs text-[#756f69]">{ticket.description}</p>
+                    <div className="mt-3 flex flex-wrap gap-x-4 gap-y-2 text-[11px] text-[#8c847c]">
                       <span className="inline-flex items-center gap-1.5"><Clock3 className="size-3.5" /> Opened {dateLabel(ticket.created_at)}</span>
                       {ticket.business_name && <span className="inline-flex items-center gap-1.5"><Building2 className="size-3.5" /> {ticket.business_name}</span>}
                       {ticket.customer_name && <span className="inline-flex items-center gap-1.5"><UserRound className="size-3.5" /> {ticket.customer_name}</span>}
                       {ticket.assigned_admin_email && <span>Assigned to {ticket.assigned_admin_email}</span>}
                     </div>
-
-                    {(ticket.customer_email || ticket.customer_phone) && (
-                      <div className="mt-3 flex flex-wrap gap-3 text-xs">
-                        {ticket.customer_email && (
-                          <a href={`mailto:${ticket.customer_email}`} className="inline-flex items-center gap-1.5 text-[#9b563c] hover:underline">
-                            <Mail className="size-3.5" /> {ticket.customer_email}
-                          </a>
-                        )}
-                        {ticket.customer_phone && (
-                          <a href={`tel:${ticket.customer_phone}`} className="inline-flex items-center gap-1.5 text-[#9b563c] hover:underline">
-                            <Phone className="size-3.5" /> {ticket.customer_phone}
-                          </a>
-                        )}
-                      </div>
-                    )}
-
-                    <label className="mt-5 block text-[11px] font-semibold text-[#514a44]">
-                      Resolution / internal note
-                      <textarea
-                        value={resolution}
-                        onChange={(event) => setResolutionDrafts((current) => ({ ...current, [ticket.ticket_id]: event.target.value }))}
-                        rows={2}
-                        maxLength={5000}
-                        placeholder="Record the outcome or the next action."
-                        className="mt-1.5 w-full resize-y rounded-xl border border-[#ded8cf] bg-[#faf8f5] p-3 text-xs font-normal leading-relaxed outline-none transition focus:border-[#c0593c] focus:ring-4 focus:ring-[#c0593c]/10"
-                      />
-                    </label>
                   </div>
-
-                  <div className="flex flex-col gap-2 xl:border-l xl:border-[#f0ece4] xl:pl-5">
-                    <label className="text-[10px] font-semibold uppercase tracking-wide text-[#8c847c]">
-                      Ticket status
-                      <select
-                        aria-label={`Ticket status ${ticket.ticket_id}`}
-                        value={ticket.status}
-                        disabled={savingTicketId !== null}
-                        onChange={(event) => void saveTicket(ticket, event.target.value as TicketStatus, ticket.priority, resolution)}
-                        className="mt-1.5 h-10 w-full rounded-xl border border-[#ded8cf] bg-white px-3 text-xs font-medium normal-case tracking-normal text-[#1e1c1a] outline-none focus:border-[#c0593c] disabled:opacity-50"
-                      >
-                        {Object.entries(statusLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-                      </select>
-                    </label>
-                    <label className="text-[10px] font-semibold uppercase tracking-wide text-[#8c847c]">
-                      Priority
-                      <select
-                        aria-label={`Ticket priority ${ticket.ticket_id}`}
-                        value={ticket.priority}
-                        disabled={savingTicketId !== null}
-                        onChange={(event) => void saveTicket(ticket, ticket.status, event.target.value as TicketPriority, resolution)}
-                        className="mt-1.5 h-10 w-full rounded-xl border border-[#ded8cf] bg-white px-3 text-xs font-medium normal-case tracking-normal text-[#1e1c1a] outline-none focus:border-[#c0593c] disabled:opacity-50"
-                      >
-                        {Object.entries(priorityLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-                      </select>
-                    </label>
-                    {currentAdminId && (
-                      <button
-                        type="button"
-                        disabled={savingTicketId !== null}
-                        onClick={() => void saveTicket(
-                          ticket,
-                          ticket.status,
-                          ticket.priority,
-                          resolution,
-                          isAssignedToMe ? null : currentAdminId
-                        )}
-                        className="mt-1 inline-flex h-9 items-center justify-center gap-1.5 rounded-xl border border-[#ded8cf] px-3 text-xs font-medium transition hover:bg-[#faf8f5] disabled:opacity-50"
-                      >
-                        {isAssignedToMe ? 'Release assignment' : 'Assign to me'}
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      disabled={savingTicketId !== null}
-                      onClick={() => void saveTicket(ticket, ticket.status, ticket.priority, resolution)}
-                      className="mt-1 inline-flex h-10 items-center justify-center gap-2 rounded-xl bg-[#1e1c1a] px-3 text-xs font-semibold text-white transition hover:bg-[#c0593c] disabled:cursor-wait disabled:opacity-50"
-                    >
-                      {isSavingTicket ? <RefreshCw className="size-3.5 animate-spin" /> : <CheckCircle2 className="size-3.5" />}
-                      {isSavingTicket ? 'Saving…' : 'Save updates'}
-                    </button>
-                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedTicketId(ticket.ticket_id)}
+                    className="inline-flex h-10 shrink-0 items-center justify-center rounded-xl bg-[#1e1c1a] px-4 text-xs font-semibold text-white transition hover:bg-[#c0593c]"
+                  >
+                    Open ticket
+                  </button>
                 </article>
               )
             })}
@@ -583,6 +559,146 @@ export default function AdminSupportPage() {
           </p>
         )}
       </section>
+
+      {selectedTicket && createPortal((() => {
+        const ticket = selectedTicket
+        const resolution = resolutionDrafts[ticket.ticket_id] ?? ticket.resolution ?? ''
+        const isSavingTicket = savingTicketId === ticket.ticket_id
+        const isAssignedToMe = currentAdminId !== null && ticket.assigned_admin_id === currentAdminId
+
+        return (
+          <dialog
+            ref={ticketDialogRef}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby={`ticket-${ticket.ticket_id}-title`}
+            className="m-0 h-full max-h-none w-full max-w-none border-0 bg-transparent p-4 backdrop:bg-black/50 backdrop:backdrop-blur-[2px]"
+            onCancel={(event) => {
+              event.preventDefault()
+              if (savingTicketId === null) setSelectedTicketId(null)
+            }}
+            onClick={(event) => {
+              if (event.target === event.currentTarget && savingTicketId === null) {
+                setSelectedTicketId(null)
+              }
+            }}
+          >
+            <div className="mx-auto flex max-h-[calc(100vh-2rem)] w-full max-w-3xl flex-col overflow-y-auto rounded-[28px] border border-[#e5ddd4] bg-[#fffdf9] shadow-2xl">
+              <div className="sticky top-0 z-10 flex items-start justify-between gap-4 border-b border-[#eee7df] bg-[#fffdf9] p-5 sm:p-6">
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-mono text-[10px] font-semibold text-[#8c847c]">#{ticket.ticket_id}</span>
+                    <span className={`rounded-full px-2.5 py-1 text-[10px] font-semibold ${statusStyles[ticket.status]}`}>{statusLabels[ticket.status]}</span>
+                    <span className={`rounded-full px-2.5 py-1 text-[10px] font-semibold ${priorityStyles[ticket.priority]}`}>{priorityLabels[ticket.priority]} priority</span>
+                    <span className="rounded-full border border-[#e5ddd4] px-2.5 py-1 text-[10px] font-medium text-[#756f69]">{categoryLabels[ticket.category]}</span>
+                  </div>
+                  <h2 id={`ticket-${ticket.ticket_id}-title`} className="mt-3 text-xl font-semibold tracking-[-.03em]">
+                    {ticket.subject}
+                  </h2>
+                </div>
+                <button
+                  type="button"
+                  aria-label="Close ticket"
+                  disabled={savingTicketId !== null}
+                  onClick={() => setSelectedTicketId(null)}
+                  className="grid size-9 shrink-0 place-items-center rounded-full text-[#756f69] transition hover:bg-[#f1ece5] hover:text-[#1e1c1a] disabled:opacity-50"
+                >
+                  <X className="size-4" />
+                </button>
+              </div>
+
+              <div className="grid gap-6 p-5 sm:p-6 lg:grid-cols-[minmax(0,1fr)_240px]">
+                <div className="min-w-0">
+                  <p className="whitespace-pre-wrap text-sm leading-7 text-[#514a44]">{ticket.description}</p>
+                  <div className="mt-5 flex flex-wrap gap-x-4 gap-y-2 text-[11px] text-[#8c847c]">
+                    <span className="inline-flex items-center gap-1.5"><Clock3 className="size-3.5" /> Opened {dateLabel(ticket.created_at)}</span>
+                    {ticket.business_name && <span className="inline-flex items-center gap-1.5"><Building2 className="size-3.5" /> {ticket.business_name}</span>}
+                    {ticket.customer_name && <span className="inline-flex items-center gap-1.5"><UserRound className="size-3.5" /> {ticket.customer_name}</span>}
+                    {ticket.assigned_admin_email && <span>Assigned to {ticket.assigned_admin_email}</span>}
+                  </div>
+                  {(ticket.customer_email || ticket.customer_phone) && (
+                    <div className="mt-4 flex flex-wrap gap-3 text-xs">
+                      {ticket.customer_email && (
+                        <a href={`mailto:${ticket.customer_email}`} className="inline-flex items-center gap-1.5 text-[#9b563c] hover:underline">
+                          <Mail className="size-3.5" /> {ticket.customer_email}
+                        </a>
+                      )}
+                      {ticket.customer_phone && (
+                        <a href={`tel:${ticket.customer_phone}`} className="inline-flex items-center gap-1.5 text-[#9b563c] hover:underline">
+                          <Phone className="size-3.5" /> {ticket.customer_phone}
+                        </a>
+                      )}
+                    </div>
+                  )}
+                  <label className="mt-6 block text-[11px] font-semibold text-[#514a44]">
+                    Resolution / internal note
+                    <textarea
+                      value={resolution}
+                      onChange={(event) => setResolutionDrafts((current) => ({ ...current, [ticket.ticket_id]: event.target.value }))}
+                      rows={5}
+                      maxLength={5000}
+                      placeholder="Record the outcome or the next action."
+                      className="mt-1.5 w-full resize-y rounded-xl border border-[#ded8cf] bg-[#faf8f5] p-3 text-xs font-normal leading-relaxed outline-none transition focus:border-[#c0593c] focus:ring-4 focus:ring-[#c0593c]/10"
+                    />
+                  </label>
+                </div>
+
+                <div className="flex flex-col gap-2 lg:border-l lg:border-[#f0ece4] lg:pl-5">
+                  <label className="text-[10px] font-semibold uppercase tracking-wide text-[#8c847c]">
+                    Ticket status
+                    <select
+                      aria-label={`Ticket status ${ticket.ticket_id}`}
+                      value={ticket.status}
+                      disabled={savingTicketId !== null}
+                      onChange={(event) => void saveTicket(ticket, event.target.value as TicketStatus, ticket.priority, resolution)}
+                      className="mt-1.5 h-10 w-full rounded-xl border border-[#ded8cf] bg-white px-3 text-xs font-medium normal-case tracking-normal text-[#1e1c1a] outline-none focus:border-[#c0593c] disabled:opacity-50"
+                    >
+                      {Object.entries(statusLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                    </select>
+                  </label>
+                  <label className="text-[10px] font-semibold uppercase tracking-wide text-[#8c847c]">
+                    Priority
+                    <select
+                      aria-label={`Ticket priority ${ticket.ticket_id}`}
+                      value={ticket.priority}
+                      disabled={savingTicketId !== null}
+                      onChange={(event) => void saveTicket(ticket, ticket.status, event.target.value as TicketPriority, resolution)}
+                      className="mt-1.5 h-10 w-full rounded-xl border border-[#ded8cf] bg-white px-3 text-xs font-medium normal-case tracking-normal text-[#1e1c1a] outline-none focus:border-[#c0593c] disabled:opacity-50"
+                    >
+                      {Object.entries(priorityLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                    </select>
+                  </label>
+                  {currentAdminId && (
+                    <button
+                      type="button"
+                      disabled={savingTicketId !== null}
+                      onClick={() => void saveTicket(
+                        ticket,
+                        ticket.status,
+                        ticket.priority,
+                        resolution,
+                        isAssignedToMe ? null : currentAdminId
+                      )}
+                      className="mt-1 inline-flex h-9 items-center justify-center gap-1.5 rounded-xl border border-[#ded8cf] px-3 text-xs font-medium transition hover:bg-[#faf8f5] disabled:opacity-50"
+                    >
+                      {isAssignedToMe ? 'Release assignment' : 'Assign to me'}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={savingTicketId !== null}
+                    onClick={() => void saveTicket(ticket, ticket.status, ticket.priority, resolution)}
+                    className="mt-1 inline-flex h-10 items-center justify-center gap-2 rounded-xl bg-[#1e1c1a] px-3 text-xs font-semibold text-white transition hover:bg-[#c0593c] disabled:cursor-wait disabled:opacity-50"
+                  >
+                    {isSavingTicket ? <RefreshCw className="size-3.5 animate-spin" /> : <CheckCircle2 className="size-3.5" />}
+                    {isSavingTicket ? 'Saving…' : 'Save updates'}
+                  </button>
+                </div>
+              </div>
+            </div>
+          </dialog>
+        )
+      })(), document.body)}
     </div>
   )
 }

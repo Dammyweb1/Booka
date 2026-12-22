@@ -726,7 +726,7 @@ function ComponentsTab() {
                 <Users size={17} /> Clients
               </div>
               <div className="flex items-center gap-3 rounded-xl px-3 py-3 text-sm text-white/55">
-                <BarChart3 size={17} /> Insights
+                <BarChart3 size={17} /> Analytics
               </div>
             </div>
           </div>

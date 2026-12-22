@@ -15,6 +15,9 @@ type BusinessRow = {
   auto_confirm: boolean
   email_alerts: boolean
   cancellation_window: string
+  pricing_plan: 'payg' | 'monthly_subscription'
+  subscription_status: 'inactive' | 'pending' | 'active' | 'past_due' | 'cancelled'
+  subscription_current_period_end: string | null
 }
 
 export type BusinessWorkspace = {
@@ -41,7 +44,7 @@ function requireNoError(
 
 export async function loadBusinessWorkspace(userId: string): Promise<BusinessWorkspace> {
   const supabase = createSupabaseClient()
-  const [businessResult, servicesResult, addonsResult, appointmentsResult, clientsResult, notificationsResult] =
+  const [businessResult, servicesResult, addonsResult, appointmentsResult, clientsResult, notificationsResult, platformSettingsResult] =
     await Promise.all([
       supabase.from('businesses').select('*').eq('owner_id', userId).maybeSingle(),
       supabase.from('services').select('*').order('created_at'),
@@ -49,6 +52,7 @@ export async function loadBusinessWorkspace(userId: string): Promise<BusinessWor
       supabase.from('appointments').select('*').order('appointment_date', { ascending: false }),
       supabase.from('clients').select('*').order('last_visit', { ascending: false }),
       supabase.from('notifications').select('*').order('created_at', { ascending: false }),
+      supabase.rpc('get_owner_pricing_settings').maybeSingle(),
     ])
 
   requireNoError(businessResult.error, 'Loading business profile')
@@ -57,6 +61,7 @@ export async function loadBusinessWorkspace(userId: string): Promise<BusinessWor
   requireNoError(appointmentsResult.error, 'Loading appointments')
   requireNoError(clientsResult.error, 'Loading clients')
   requireNoError(notificationsResult.error, 'Loading notifications')
+  requireNoError(platformSettingsResult.error, 'Loading pricing settings')
 
   const business = businessResult.data as BusinessRow | null
   if (!business) {
@@ -178,6 +183,11 @@ export async function loadBusinessWorkspace(userId: string): Promise<BusinessWor
       autoConfirm: business.auto_confirm,
       emailAlerts: business.email_alerts,
       cancellationWindow: business.cancellation_window,
+      pricingPlan: business.pricing_plan,
+      subscriptionStatus: business.subscription_status,
+      subscriptionCurrentPeriodEnd: business.subscription_current_period_end ?? undefined,
+      subscriptionMonthlyFeeKobo: Number(platformSettingsResult.data?.subscription_monthly_fee_kobo ?? 1_000_000),
+      subscriptionTransactionFeePercent: Number(platformSettingsResult.data?.subscription_transaction_fee_percent ?? 10),
     },
     services,
     appointments,

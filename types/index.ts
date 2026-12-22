@@ -99,6 +99,11 @@ export interface BusinessSettings {
   autoConfirm: boolean
   emailAlerts: boolean
   cancellationWindow: string
+  pricingPlan: 'payg' | 'monthly_subscription' | null
+  subscriptionStatus: 'inactive' | 'pending' | 'active' | 'past_due' | 'cancelled'
+  subscriptionCurrentPeriodEnd?: string
+  subscriptionMonthlyFeeKobo: number
+  subscriptionTransactionFeePercent: number
 }
 
 export interface MetricSummary {

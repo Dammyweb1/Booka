@@ -3,6 +3,7 @@ import { createClient } from '@supabase/supabase-js'
 import nodemailer from 'nodemailer'
 import {
   getPaystackCheckoutUrl,
+  PAYSTACK_FEE_BEARER,
   paystackRequest,
 } from '@/lib/paystack'
 
@@ -21,7 +22,6 @@ type BalanceReminder = {
   paymentUrl: string | null
   subaccountCode: string
   platformFeePercent: number
-  feeBearer: 'account' | 'subaccount'
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -56,8 +56,7 @@ function parseReminder(value: unknown): BalanceReminder | null {
     !value.paystack_subaccount_code.trim() ||
     !Number.isFinite(platformFeePercent) ||
     platformFeePercent < 0 ||
-    platformFeePercent > 100 ||
-    (value.fee_bearer !== 'account' && value.fee_bearer !== 'subaccount')
+    platformFeePercent > 100
   ) {
     return null
   }
@@ -75,7 +74,6 @@ function parseReminder(value: unknown): BalanceReminder | null {
     paymentUrl: value.payment_url,
     subaccountCode: value.paystack_subaccount_code,
     platformFeePercent,
-    feeBearer: value.fee_bearer,
   }
 }
 
@@ -130,10 +128,7 @@ async function createBalancePaymentLink(
       currency: 'NGN',
       reference: reminder.reference,
       subaccount: reminder.subaccountCode,
-      ...(reminder.platformFeePercent > 0
-        ? { transaction_charge: Math.round(reminder.amountKobo * reminder.platformFeePercent / 100) }
-        : {}),
-      bearer: reminder.feeBearer,
+      bearer: PAYSTACK_FEE_BEARER,
       callback_url: successUrl.toString(),
       metadata: {
         booka_balance: {

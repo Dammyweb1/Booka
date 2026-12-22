@@ -23,7 +23,14 @@ export function createSupabaseClient() {
 
   if (!browserClient) {
     // Keep browser auth sessions out of request cookies to avoid oversized Vercel headers.
-    browserClient = createClient(url, publishableKey)
+    browserClient = createClient(url, publishableKey, {
+      auth: {
+        autoRefreshToken: true,
+        persistSession: true,
+        storage: window.localStorage,
+        detectSessionInUrl: true,
+      },
+    })
   }
 
   return browserClient

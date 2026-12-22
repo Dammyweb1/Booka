@@ -145,7 +145,7 @@ An administrator role is not implemented in the current prototype. If required, 
 - Backoffice overview
 - Appointments
 - Clients
-- Insights
+- Analytics
 - Notifications
 - Owner profile menu
 

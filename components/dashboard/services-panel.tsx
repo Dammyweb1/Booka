@@ -42,7 +42,7 @@ const coreOfferings: Array<{
   },
   {
     category: 'hair',
-    name: 'Hairdressing',
+    name: 'Hair dressing',
     description: 'Styling, braids, colour and hair care.',
     icon: WandSparkles,
     color: 'bg-[#e7f2ea] text-[#528361]',
@@ -62,6 +62,7 @@ type ServicesPanelProps = {
   services: Service[]
   businessId: string
   onAddService: (category: BusinessServiceCategory, suggestedName?: string) => void
+  onAddCustomService: () => void
   onEditService: (service: Service) => void
   onDeleteService: (id: string) => void
   onUpdateServiceActive: (serviceId: string, isActive: boolean) => Promise<void>
@@ -73,6 +74,7 @@ export function ServicesPanel({
   services,
   businessId,
   onAddService,
+  onAddCustomService,
   onEditService,
   onDeleteService,
   onUpdateServiceActive,
@@ -88,6 +90,8 @@ export function ServicesPanel({
   const [isSavingAddon, setIsSavingAddon] = useState(false)
   const [busyAddonId, setBusyAddonId] = useState<string | null>(null)
   const [busyCategoryId, setBusyCategoryId] = useState<string | null>(null)
+
+  const customServices = services.filter((service) => service.category === 'general')
 
   const activeCount = services.reduce(
     (total, service) => total + (service.isActive
@@ -381,8 +385,34 @@ export function ServicesPanel({
               Organize your menu into categories, then add priced items customers can book directly.
             </p>
           </div>
+          <div className="relative shrink-0">
+            <button
+              type="button"
+              onClick={onAddCustomService}
+              className="inline-flex items-center gap-2 rounded-full bg-[#d46b4f] px-5 py-3 text-xs font-semibold text-white transition hover:bg-[#e07b60]"
+            >
+              <Plus size={15} />
+              Add service
+            </button>
+          </div>
         </div>
       </section>
+
+      {customServices.length > 0 && (
+        <section>
+          <div className="mb-4">
+            <p className="eyebrow text-[#d46b4f]">Additional services</p>
+            <h2 className="mt-1 text-xl font-semibold tracking-[-.04em] text-[#211f1c]">
+              Custom categories
+            </h2>
+          </div>
+          <div className="grid gap-4 lg:grid-cols-3">
+            {customServices.map((service) =>
+              renderOfferingCard(service, 'Custom service', 'bg-[#f0ded4] text-[#9e503b]', Sparkles)
+            )}
+          </div>
+        </section>
+      )}
 
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
         <div className="rounded-[22px] border border-[#e5ddd4] bg-[#fffdf9] p-5 shadow-sm">
@@ -398,7 +428,7 @@ export function ServicesPanel({
         <div className="rounded-[22px] border border-[#e5ddd4] bg-[#fffdf9] p-5 shadow-sm sm:col-span-2 xl:col-span-1">
           <p className="text-xs text-[#8c847c]">Core offerings</p>
           <p className="mt-2 text-3xl font-medium tracking-[-.06em] text-[#211f1c]">03</p>
-          <p className="mt-1 text-[11px] text-[#8c847c]">Barbing · Spa · Hairdressing</p>
+          <p className="mt-1 text-[11px] text-[#8c847c]">Barbing · Spa · Hair dressing</p>
         </div>
       </div>
 
@@ -453,7 +483,12 @@ export function ServicesPanel({
       </div>
 
       {addonEditor && (
-        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
+        <div
+          className="fixed inset-0 z-[70] flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm"
+          onClick={(event) => {
+            if (event.target === event.currentTarget) closeAddonEditor()
+          }}
+        >
           <div
             role="dialog"
             aria-modal="true"

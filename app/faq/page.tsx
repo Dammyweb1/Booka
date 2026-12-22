@@ -60,7 +60,7 @@ const FAQ_DATA: FAQItem[] = [
     categoryLabel: 'Cancellations',
     question: 'How can I change or cancel a booking?',
     answer:
-      'Use the cancellation link on your booking receipt or confirmation email before the cancellation deadline. Cancelling does not automatically refund your deposit; contact the business about refunds or rescheduling.',
+      'Use the cancellation link on your booking receipt or confirmation email, or click "Cancel a booking" on the business booking page before the cancellation deadline. Cancellation does not issue an automatic refund; contact Booka support to request one.',
   },
   {
     id: 'faq-5',
@@ -113,7 +113,7 @@ const FAQ_DATA: FAQItem[] = [
     categoryLabel: 'Cancellations',
     question: 'What happens if a client does not show up?',
     answer:
-      'You can update the appointment status in your backoffice. Clients can cancel online before the cancellation deadline configured in your booking rules; Booka does not automatically process deposit refunds.',
+      'You can update the appointment status in your backoffice. Clients can cancel paid bookings online before the cancellation deadline configured in your booking rules; no refund is issued automatically.',
     highlight: 'Appointment status is managed by the business.',
   },
 ]

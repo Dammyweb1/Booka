@@ -11,6 +11,7 @@ import {
   X,
 } from 'lucide-react'
 import { createAdminSupabaseClient as createSupabaseClient } from '@/lib/supabase'
+import { cn } from '@/lib/utils'
 
 interface Studio {
   id: string
@@ -27,6 +28,9 @@ interface Studio {
   studioShare: number
   platformFee: number
   feeBearer: 'subaccount' | 'account'
+  pricingPlan: 'payg' | 'monthly_subscription'
+  subscriptionStatus: 'inactive' | 'pending' | 'active' | 'past_due' | 'cancelled'
+  subscriptionPeriodEnd: string | null
   status: 'Ready' | 'Action needed'
   appointments: number
   grossVolume: number
@@ -37,7 +41,7 @@ interface Studio {
 }
 
 const exportStudios = (studios: Studio[]) => {
-  const columns = ['Business', 'Slug', 'Owner', 'Email and phone', 'Location', 'Paystack subaccount', 'Settlement bank', 'Account number', 'Studio share', 'Platform fee']
+  const columns = ['Business', 'Slug', 'Owner', 'Email and phone', 'Location', 'Paystack subaccount', 'Settlement bank', 'Account number', 'Studio share', 'Platform fee', 'Pricing plan', 'Processing fee bearer']
   const rows = studios.map((studio) => [
     studio.name,
     studio.slug,
@@ -49,6 +53,8 @@ const exportStudios = (studios: Studio[]) => {
     studio.accountNumber,
     studio.studioShare,
     studio.platformFee,
+    studio.pricingPlan === 'monthly_subscription' ? 'Monthly subscription' : 'Pay as you go',
+    'Studio subaccount',
   ])
   const csv = [columns, ...rows]
     .map((row) => row.map((value) => `"${String(value ?? '').replace(/"/g, '""')}"`).join(','))
@@ -76,6 +82,9 @@ interface AdminStudioRow {
   fee_share_percent: number
   platform_fee_percent: number
   fee_bearer: string
+  pricing_plan: 'payg' | 'monthly_subscription'
+  subscription_status: 'inactive' | 'pending' | 'active' | 'past_due' | 'cancelled'
+  subscription_current_period_end: string | null
   appointment_count: number
   gross_volume: number
   lifecycle_status: 'active' | 'suspended'
@@ -107,9 +116,8 @@ export default function AdminStudiosPage() {
   const [drawerOpen, setDrawerOpen] = useState(false)
 
   // Drawer edit state
-  const [editStudioShare, setEditStudioShare] = useState(97)
-  const [editPlatformFee, setEditPlatformFee] = useState(3)
-  const [editBearer, setEditBearer] = useState<'subaccount' | 'account'>('subaccount')
+  const [editStudioShare, setEditStudioShare] = useState(85)
+  const [editPlatformFee, setEditPlatformFee] = useState(15)
   const [editSubaccountCode, setEditSubaccountCode] = useState('')
   const [editSettlementBank, setEditSettlementBank] = useState('')
   const [editAccountNumber, setEditAccountNumber] = useState('')
@@ -143,6 +151,14 @@ export default function AdminStudiosPage() {
             const accountNumber = row.account_number ?? ''
             const studioShare = Number(row.fee_share_percent)
             const platformFee = Number(row.platform_fee_percent)
+            const hasActiveMonthlySubscription =
+              row.pricing_plan === 'monthly_subscription' &&
+              row.subscription_status === 'active' &&
+              typeof row.subscription_current_period_end === 'string' &&
+              Date.parse(row.subscription_current_period_end) > Date.now()
+            const pricingPlan: Studio['pricingPlan'] = hasActiveMonthlySubscription
+              ? 'monthly_subscription'
+              : 'payg'
 
             return {
               id: row.business_id,
@@ -159,6 +175,9 @@ export default function AdminStudiosPage() {
               studioShare,
               platformFee,
               feeBearer: row.fee_bearer === 'account' ? 'account' : 'subaccount',
+              pricingPlan,
+              subscriptionStatus: row.subscription_status,
+              subscriptionPeriodEnd: row.subscription_current_period_end,
               status: subaccountCode && settlementBank && accountNumber ? 'Ready' as const : 'Action needed' as const,
               appointments: Number(row.appointment_count),
               grossVolume: Number(row.gross_volume),
@@ -188,7 +207,6 @@ export default function AdminStudiosPage() {
     setSelectedStudio(studio)
     setEditStudioShare(studio.studioShare)
     setEditPlatformFee(studio.platformFee)
-    setEditBearer(studio.feeBearer)
     setEditSubaccountCode(studio.subaccountCode)
     setEditSettlementBank(studio.settlementBank)
     setEditAccountNumber(studio.accountNumber)
@@ -291,7 +309,7 @@ export default function AdminStudiosPage() {
         p_business_id: selectedStudio.id,
         p_fee_share_percent: editStudioShare,
         p_platform_fee_percent: editPlatformFee,
-        p_fee_bearer: editBearer,
+        p_fee_bearer: 'subaccount',
       })
       if (error) throw error
 
@@ -302,7 +320,7 @@ export default function AdminStudiosPage() {
                 ...s,
                 studioShare: editStudioShare,
                 platformFee: editPlatformFee,
-                feeBearer: editBearer,
+                feeBearer: 'subaccount',
                 feeShare: `${editStudioShare}% / ${editPlatformFee}%`,
               }
             : s
@@ -312,7 +330,7 @@ export default function AdminStudiosPage() {
         ...selectedStudio,
         studioShare: editStudioShare,
         platformFee: editPlatformFee,
-        feeBearer: editBearer,
+        feeBearer: 'subaccount',
         feeShare: `${editStudioShare}% / ${editPlatformFee}%`,
       })
       setSaveSuccess(true)
@@ -516,23 +534,25 @@ export default function AdminStudiosPage() {
             <table className="w-full text-left text-xs">
               <thead>
                 <tr className="text-[#8c847c] border-b border-[#f0ece4]">
-                  <th className="py-3.5 font-medium">Studio</th>
-                  <th className="py-3.5 font-medium">Public page</th>
-                  <th className="py-3.5 font-medium">Paystack subaccount</th>
-                  <th className="py-3.5 font-medium">Settlement bank</th>
-                  <th className="py-3.5 font-medium">Fee share</th>
-                  <th className="py-3.5 font-medium">Status</th>
-                  <th className="py-3.5 font-medium text-right"></th>
+                  <th className="px-3 py-3.5 font-medium">Studio</th>
+                  <th className="px-3 py-3.5 font-medium">Public page</th>
+                  <th className="px-3 py-3.5 font-medium">Paystack subaccount</th>
+                  <th className="px-6 py-3.5 font-medium">Settlement bank</th>
+                  <th className="px-3 py-3.5 font-medium">Fee share</th>
+                  <th className="px-6 py-3.5 font-medium">Pricing plan</th>
+                  <th className="px-6 py-3.5 font-medium">Processing fees</th>
+                  <th className="px-6 py-3.5 font-medium">Status</th>
+                  <th className="px-3 py-3.5 font-medium text-right"></th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#f5f1ea]">
                 {isLoading ? (
                   <tr>
-                    <td colSpan={7} className="py-10 text-center text-sm text-[#756f69]">Loading studios...</td>
+                    <td colSpan={9} className="py-10 text-center text-sm text-[#756f69]">Loading studios...</td>
                   </tr>
                 ) : filteredStudios.length === 0 ? (
                   <tr>
-                    <td colSpan={7} className="py-10 text-center text-sm text-[#756f69]">
+                    <td colSpan={9} className="py-10 text-center text-sm text-[#756f69]">
                       {pageError ? 'Studio data could not be loaded.' : 'No studios match this search.'}
                     </td>
                   </tr>
@@ -542,16 +562,16 @@ export default function AdminStudiosPage() {
                     onClick={() => handleOpenDrawer(studio)}
                     className="hover:bg-[#faf8f5] transition-colors cursor-pointer group"
                   >
-                    <td className="py-4">
+                    <td className="px-3 py-4">
                       <p className="font-semibold text-[#1e1c1a] group-hover:text-[#c0593c] transition-colors">
                         {studio.name}
                       </p>
                       <p className="text-[11px] text-[#756f69]">{studio.location}</p>
                     </td>
 
-                    <td className="py-4 font-mono text-[#756f69]">{studio.slug}</td>
+                    <td className="px-3 py-4 font-mono text-[#756f69]">{studio.slug}</td>
 
-                    <td className="py-4 text-[#1e1c1a]">
+                    <td className="px-3 py-4 text-[#1e1c1a]">
                       {studio.subaccountCode ? (
                         <span className="font-mono">{studio.subaccountCode}</span>
                       ) : (
@@ -559,7 +579,7 @@ export default function AdminStudiosPage() {
                       )}
                     </td>
 
-                    <td className="py-4 font-mono text-xs">
+                    <td className="px-6 py-4 font-mono text-xs">
                       {!studio.settlementBank ? (
                         <span className="text-[#756f69]">Not configured</span>
                       ) : (
@@ -567,7 +587,7 @@ export default function AdminStudiosPage() {
                       )}
                     </td>
 
-                    <td className="py-4 font-mono">
+                    <td className="px-3 py-4 font-mono">
                       {studio.feeShare === '—' ? (
                         <span className="text-[#756f69]">—</span>
                       ) : (
@@ -575,7 +595,24 @@ export default function AdminStudiosPage() {
                       )}
                     </td>
 
-                    <td className="py-4">
+                    <td className="px-6 py-4">
+                      <span className={cn(
+                        'inline-flex rounded-full px-2.5 py-1 text-[11px] font-medium',
+                        studio.pricingPlan === 'monthly_subscription'
+                          ? 'bg-[#e7f2ea] text-[#528361]'
+                          : 'bg-[#f1ece5] text-[#756f69]'
+                      )}>
+                        {studio.pricingPlan === 'monthly_subscription' ? 'Monthly subscription' : 'Pay as you go'}
+                      </span>
+                    </td>
+
+                    <td className="px-6 py-4">
+                      <span className="inline-flex rounded-full bg-[#edf5ef] px-2.5 py-1 text-[11px] font-medium text-[#528361]">
+                        Studio subaccount
+                      </span>
+                    </td>
+
+                    <td className="px-6 py-4">
                       <div className="flex flex-col items-start gap-1.5">
                         {studio.status === 'Ready' ? (
                           <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium bg-[#edf5ef] text-[#528361]">
@@ -600,7 +637,7 @@ export default function AdminStudiosPage() {
                       </div>
                     </td>
 
-                    <td className="py-4 text-right">
+                    <td className="px-3 py-4 text-right">
                       <ArrowUpRight className="size-4 text-[#8c847c] group-hover:text-[#c0593c] transition-colors ml-auto" />
                     </td>
                   </tr>
@@ -930,7 +967,7 @@ export default function AdminStudiosPage() {
                   </div>
 
                   <div>
-                    <label className="block text-xs text-[#756f69] mb-1.5">Booka platform fee</label>
+                    <label className="block text-xs text-[#756f69] mb-1.5">Booka fee of full booking value</label>
                     <div className="relative">
                       <input
                         type="number"
@@ -947,24 +984,19 @@ export default function AdminStudiosPage() {
                   </div>
                 </div>
 
-                <div>
-                  <label className="block text-xs text-[#756f69] mb-1.5">Who pays Paystack processing fees</label>
-                  <select
-                    value={editBearer}
-                    onChange={(e) => setEditBearer(e.target.value === 'account' ? 'account' : 'subaccount')}
-                    className="w-full h-11 px-3.5 rounded-xl border border-[#ded8cf] bg-[#faf8f5] text-xs text-[#1e1c1a] focus:outline-none focus:border-[#c0593c]"
-                  >
-                    <option value="subaccount">Studio subaccount</option>
-                    <option value="account">Booka (platform)</option>
-                  </select>
+                <div className="rounded-xl border border-[#ded8cf] bg-[#faf8f5] px-3.5 py-3">
+                  <p className="text-xs font-medium text-[#1e1c1a]">Paystack processing fees</p>
+                  <p className="mt-1 text-[11px] text-[#756f69]">
+                    Charged to the studio subaccount for every booking and balance payment.
+                  </p>
+                  <p className="mt-2 text-[11px] text-[#756f69]">
+                    The Booka fee is calculated from the full booking value and collected once with the initial deposit.
+                  </p>
                 </div>
 
                 {saveError && (
                   <p role="alert" className="text-xs text-red-700">{saveError}</p>
                 )}
-                  <p className="text-[11px] text-[#8c847c]">
-                    The selected fee bearer is locked once the studio has a Paystack subaccount.
-                  </p>
               </div>
 
             </div>

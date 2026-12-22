@@ -162,6 +162,59 @@ async function processBookingPayment(
   }
 }
 
+async function processSubscriptionPayment(
+  supabase: ServiceClient,
+  reference: string,
+  data: Record<string, unknown>
+) {
+  if (
+    !/^booka_subscription_[0-9a-f-]{36}$/i.test(reference) ||
+    data.status !== 'success' ||
+    data.currency !== 'NGN' ||
+    !Number.isSafeInteger(data.amount)
+  ) {
+    throw new Error('Paystack collection did not match a valid Booka subscription.')
+  }
+
+  const { data: settings, error: settingsError } = await supabase
+    .from('platform_settings')
+    .select('subscription_monthly_fee_kobo')
+    .eq('singleton', true)
+    .maybeSingle()
+  if (settingsError) throw settingsError
+  if (!settings || data.amount !== Number(settings.subscription_monthly_fee_kobo)) {
+    throw new Error('Paystack subscription amount does not match the current plan.')
+  }
+
+  const periodEnd = new Date()
+  periodEnd.setUTCMonth(periodEnd.getUTCMonth() + 1)
+  const { data: updated, error } = await supabase
+    .from('businesses')
+    .update({
+      pricing_plan: 'monthly_subscription',
+      subscription_status: 'active',
+      subscription_current_period_end: periodEnd.toISOString(),
+      subscription_started_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    })
+    .eq('subscription_reference', reference)
+    .eq('subscription_status', 'pending')
+    .select('business_id')
+    .maybeSingle()
+  if (error) throw error
+  if (!updated) {
+    const { data: existing, error: lookupError } = await supabase
+      .from('businesses')
+      .select('subscription_status')
+      .eq('subscription_reference', reference)
+      .maybeSingle()
+    if (lookupError) throw lookupError
+    if (existing?.subscription_status !== 'active') {
+      throw new Error('Paystack subscription could not be reconciled.')
+    }
+  }
+}
+
 async function processBalancePayment(
   supabase: ServiceClient,
   reference: string,
@@ -175,6 +228,7 @@ async function processBalancePayment(
   ) {
     throw new Error('Paystack collection did not match a valid booking balance.')
   }
+
   const paymentMethod = typeof data.channel === 'string' && /^[a-zA-Z0-9_-]{1,40}$/.test(data.channel)
     ? data.channel.toLowerCase()
     : 'unknown'
@@ -370,7 +424,9 @@ export async function POST(request: Request) {
   try {
     if (event.event === 'charge.success') {
       if (typeof data.reference !== 'string') throw new Error('Paystack charge is missing its reference.')
-      if (data.reference.startsWith('booka_balance_')) {
+      if (data.reference.startsWith('booka_subscription_')) {
+        await processSubscriptionPayment(supabase, data.reference, data)
+      } else if (data.reference.startsWith('booka_balance_')) {
         await processBalancePayment(supabase, data.reference, data)
       } else {
         await processBookingPayment(supabase, data.reference, data, request)

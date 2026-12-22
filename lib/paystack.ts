@@ -1,5 +1,46 @@
 import { createHmac, timingSafeEqual } from 'node:crypto'
 
+export const PAYSTACK_FEE_BEARER = 'subaccount' as const
+
+export function calculatePlatformFeeKobo(totalBookingKobo: number, platformFeePercent: number) {
+  if (
+    !Number.isSafeInteger(totalBookingKobo) ||
+    totalBookingKobo <= 0 ||
+    !Number.isFinite(platformFeePercent) ||
+    platformFeePercent < 0 ||
+    platformFeePercent > 100
+  ) {
+    throw new Error('Invalid platform fee calculation.')
+  }
+
+  return Math.round(totalBookingKobo * platformFeePercent / 100)
+}
+
+export function hasActiveMonthlySubscription(
+  pricingPlan: unknown,
+  subscriptionStatus: unknown,
+  subscriptionPeriodEnd: unknown
+) {
+  return (
+    pricingPlan === 'monthly_subscription' &&
+    subscriptionStatus === 'active' &&
+    typeof subscriptionPeriodEnd === 'string' &&
+    Date.parse(subscriptionPeriodEnd) > Date.now()
+  )
+}
+
+export function getEffectivePlatformFeePercent(
+  pricingPlan: unknown,
+  subscriptionStatus: unknown,
+  subscriptionPeriodEnd: unknown,
+  paygFeePercent: number,
+  subscriptionFeePercent: number
+) {
+  return hasActiveMonthlySubscription(pricingPlan, subscriptionStatus, subscriptionPeriodEnd)
+    ? subscriptionFeePercent
+    : paygFeePercent
+}
+
 type PaystackRequestOptions = {
   method?: 'GET' | 'POST'
   body?: Record<string, unknown>

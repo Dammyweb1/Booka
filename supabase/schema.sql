@@ -53,9 +53,51 @@ drop policy if exists "Admins can insert their own record" on public.platform_ad
 
 -- Add payment fee configuration to businesses
 alter table public.businesses
-  add column if not exists fee_share_percent numeric not null default 97.0,
-  add column if not exists platform_fee_percent numeric not null default 3.0,
-  add column if not exists fee_bearer text not null default 'subaccount';
+  add column if not exists fee_share_percent numeric not null default 85.0,
+  add column if not exists platform_fee_percent numeric not null default 15.0,
+  add column if not exists fee_bearer text not null default 'subaccount',
+  add column if not exists pricing_plan text not null default 'payg'
+    check (pricing_plan in ('payg', 'monthly_subscription')),
+  add column if not exists subscription_status text not null default 'inactive'
+    check (subscription_status in ('inactive', 'pending', 'active', 'past_due', 'cancelled')),
+  add column if not exists subscription_current_period_end timestamptz,
+  add column if not exists subscription_reference text,
+  add column if not exists subscription_started_at timestamptz;
+
+alter table public.businesses
+  drop constraint if exists businesses_pricing_plan_check;
+
+alter table public.businesses
+  alter column pricing_plan drop default;
+
+update public.businesses
+set pricing_plan = 'monthly_subscription'
+where lower(btrim(pricing_plan)) in ('subscription', 'monthly subscription')
+  and pricing_plan is distinct from 'monthly_subscription';
+
+alter table public.businesses
+  add constraint businesses_pricing_plan_check
+  check (pricing_plan in ('payg', 'monthly_subscription'));
+
+create unique index if not exists businesses_subscription_reference_uidx
+  on public.businesses (subscription_reference)
+  where subscription_reference is not null;
+
+update public.businesses
+set fee_share_percent = 85.0,
+    platform_fee_percent = 15.0,
+    updated_at = now()
+where fee_share_percent = 97.0
+  and platform_fee_percent = 3.0;
+
+update public.businesses
+set fee_bearer = 'subaccount'
+where fee_bearer is distinct from 'subaccount';
+
+alter table public.businesses
+  drop constraint if exists businesses_fee_bearer_check;
+alter table public.businesses
+  add constraint businesses_fee_bearer_check check (fee_bearer = 'subaccount');
 
 create table if not exists public.businesses (
 
@@ -305,9 +347,12 @@ declare
   business_key text;
 begin
   business_key := coalesce(nullif(metadata->>'business_id', ''), 'bk-' || substr(new.id::text, 1, 8));
+  if coalesce(metadata->>'pricing_plan', '') not in ('payg', 'monthly_subscription') then
+    raise exception 'Choose a valid pricing plan before creating a business account';
+  end if;
 
   insert into public.businesses (
-    business_id, owner_id, slug, business_name, owner_name, email, phone, location, logo_url
+    business_id, owner_id, slug, business_name, owner_name, email, phone, location, logo_url, pricing_plan
   ) values (
     business_key,
     new.id,
@@ -317,12 +362,75 @@ begin
     coalesce(new.email, ''),
     coalesce(metadata->>'phone', ''),
     coalesce(metadata->>'address', ''),
-    metadata->>'logo_url'
+    metadata->>'logo_url',
+    metadata->>'pricing_plan'
   );
+
+  insert into public.services (
+    id, business_id, name, detail, category, duration_minutes, price, color, icon_color, is_active
+  )
+  select
+    'srv-' || selected.ordinality::text,
+    business_key,
+    selected.name,
+    selected.name || ' tailored for you',
+    case selected.name
+      when 'Barbing' then 'barbing'
+      when 'Spa' then 'spa'
+      when 'Hair dressing' then 'hair'
+    end,
+    case selected.name
+      when 'Barbing' then 45
+      when 'Spa' then 60
+      when 'Hair dressing' then 90
+    end,
+    0,
+    case selected.name
+      when 'Barbing' then 'bg-[#eee7ff]'
+      when 'Spa' then 'bg-[#ffe7df]'
+      when 'Hair dressing' then 'bg-[#e7f2ea]'
+    end,
+    case selected.name
+      when 'Barbing' then 'text-[#7253cb]'
+      when 'Spa' then 'text-[#d46b4f]'
+      when 'Hair dressing' then 'text-[#528361]'
+    end,
+    false
+  from jsonb_array_elements_text(
+    coalesce(nullif(metadata->'selected_services', 'null'::jsonb), '[]'::jsonb)
+  ) with ordinality as selected(name, ordinality)
+  where selected.name in ('Barbing', 'Spa', 'Hair dressing');
 
   return new;
 end;
 $$;
+
+create or replace function public.prevent_owner_billing_changes()
+returns trigger
+language plpgsql
+set search_path = ''
+as $$
+begin
+  if auth.role() = 'authenticated' and auth.uid() = old.owner_id and (
+    new.pricing_plan is distinct from old.pricing_plan
+    or new.subscription_status is distinct from old.subscription_status
+    or new.subscription_current_period_end is distinct from old.subscription_current_period_end
+    or new.subscription_reference is distinct from old.subscription_reference
+    or new.subscription_started_at is distinct from old.subscription_started_at
+  ) then
+    raise exception 'Billing plan and subscription status can only be changed through Booka billing';
+  end if;
+
+  return new;
+end;
+$$;
+
+drop trigger if exists prevent_owner_billing_changes on public.businesses;
+create trigger prevent_owner_billing_changes
+  before update of pricing_plan, subscription_status, subscription_current_period_end,
+    subscription_reference, subscription_started_at
+  on public.businesses
+  for each row execute function public.prevent_owner_billing_changes();
 
 create or replace function public.ensure_business_services(p_selected_services jsonb)
 returns void
@@ -375,6 +483,9 @@ begin
     ('Spa', 'Slow down & feel good', 'spa', 60, 0, 'bg-[#ffe7df]', 'text-[#d46b4f]'),
     ('Hair dressing', 'Your look, your way', 'hair', 90, 0, 'bg-[#e7f2ea]', 'text-[#528361]')
   ) as catalog(name, detail, category, duration_minutes, price, color, icon_color)
+  where catalog.name in (
+    select jsonb_array_elements_text(p_selected_services)
+  )
   on conflict (business_id, id) do nothing;
 end;
 $$;
@@ -808,7 +919,7 @@ begin
   if business_row.platform_fee_percent is null
     or business_row.platform_fee_percent < 0
     or business_row.platform_fee_percent > 100
-    or business_row.fee_bearer not in ('account', 'subaccount') then
+    or business_row.fee_bearer <> 'subaccount' then
     raise exception 'This studio has invalid Paystack fee settings';
   end if;
 
@@ -909,7 +1020,7 @@ begin
         between 1 and 2147483647
       and nullif(trim(coalesce(b.paystack_subaccount_code, '')), '') is not null
       and b.platform_fee_percent between 0 and 100
-      and b.fee_bearer in ('account', 'subaccount')
+      and b.fee_bearer = 'subaccount'
     order by appointment.starts_at
     limit greatest(1, least(coalesce(p_limit, 50), 100))
     for update of a skip locked
@@ -1197,6 +1308,7 @@ begin
     (lower(trim(new.category)) = 'barbing' and lower(trim(new.name)) = 'barbing')
     or (lower(trim(new.category)) = 'spa' and lower(trim(new.name)) = 'spa')
     or (lower(trim(new.category)) = 'hair' and lower(trim(new.name)) = 'hair dressing')
+    or (lower(trim(new.category)) = 'general' and length(trim(new.name)) > 0)
   ) then
     return new;
   end if;
@@ -1208,7 +1320,7 @@ begin
     end if;
   end if;
 
-  raise exception 'Only Barbing, Spa, and Hair dressing categories can be added.';
+  raise exception 'Only the supported core categories or named custom services can be added.';
 end;
 $$;
 
@@ -1260,7 +1372,7 @@ on conflict (auth_user_id) do update set
   sent_at = excluded.sent_at;
 
 insert into public.businesses (
-  business_id, owner_id, slug, business_name, owner_name, email, phone, location, logo_url
+  business_id, owner_id, slug, business_name, owner_name, email, phone, location, logo_url, pricing_plan
 )
 select
   coalesce(nullif(u.raw_user_meta_data->>'business_id', ''), 'bk-' || substr(u.id::text, 1, 8)),
@@ -1271,13 +1383,15 @@ select
   coalesce(u.email, ''),
   coalesce(u.raw_user_meta_data->>'phone', ''),
   coalesce(u.raw_user_meta_data->>'address', ''),
-  u.raw_user_meta_data->>'logo_url'
+  u.raw_user_meta_data->>'logo_url',
+  u.raw_user_meta_data->>'pricing_plan'
 from auth.users u
 where not exists (
   select 1
   from public.platform_admins pa
   where pa.id = u.id
 )
+and u.raw_user_meta_data->>'pricing_plan' in ('payg', 'monthly_subscription')
 on conflict (owner_id) do nothing;
 
 insert into public.services (
@@ -1302,31 +1416,6 @@ cross join lateral jsonb_array_elements_text(
   with ordinality as selected(name, ordinality)
 where selected.name in ('Barbing', 'Spa', 'Hair dressing')
 on conflict (business_id, id) do nothing;
-
-insert into public.services (
-  id, business_id, name, detail, category, duration_minutes, price, color, icon_color, is_active
-)
-select
-  'catalog-' || catalog.category,
-  b.business_id,
-  catalog.name,
-  catalog.detail,
-  catalog.category,
-  catalog.duration_minutes,
-  catalog.price,
-  catalog.color,
-  catalog.icon_color,
-  false
-from public.businesses b
-cross join (values
-  ('Barbing', 'Sharp fades & clean cuts', 'barbing', 45, 0, 'bg-[#eee7ff]', 'text-[#7253cb]'),
-  ('Spa', 'Slow down & feel good', 'spa', 60, 0, 'bg-[#ffe7df]', 'text-[#d46b4f]'),
-  ('Hair dressing', 'Your look, your way', 'hair', 90, 0, 'bg-[#e7f2ea]', 'text-[#528361]')
-) as catalog(name, detail, category, duration_minutes, price, color, icon_color)
-where not exists (
-  select 1 from public.services s
-  where s.business_id = b.business_id and s.name = catalog.name
-);
 
 drop trigger if exists enforce_service_category_allowlist on public.services;
 create trigger enforce_service_category_allowlist
@@ -1383,11 +1472,20 @@ as $$
       from public.services s
       where s.business_id = b.business_id
         and s.is_active
+        and s.category <> 'general'
     ), '[]'::jsonb)
   )
   from public.businesses b
   where b.slug = p_slug
-    and b.lifecycle_status = 'active';
+    and b.lifecycle_status = 'active'
+    and (
+      b.pricing_plan = 'payg'
+      or (
+        b.pricing_plan = 'monthly_subscription'
+        and b.subscription_status = 'active'
+        and b.subscription_current_period_end > now()
+      )
+    );
 $$;
 
 create or replace function public.create_public_booking(
@@ -1436,6 +1534,14 @@ begin
     and b.lifecycle_status = 'active';
   if not found then
     raise exception 'Business not found';
+  end if;
+  if business_row.pricing_plan = 'monthly_subscription'
+    and (
+      business_row.subscription_status <> 'active'
+      or business_row.subscription_current_period_end is null
+      or business_row.subscription_current_period_end <= now()
+    ) then
+    raise exception 'This business must activate its monthly subscription before accepting bookings';
   end if;
 
   select * into service_row
@@ -1627,8 +1733,12 @@ alter table public.admin_notifications
 
 create table if not exists public.platform_settings (
   singleton boolean primary key default true check (singleton),
-  default_platform_fee_percent numeric not null default 3
+  default_platform_fee_percent numeric not null default 15
     check (default_platform_fee_percent >= 0 and default_platform_fee_percent <= 100),
+  subscription_monthly_fee_kobo integer not null default 1000000
+    check (subscription_monthly_fee_kobo > 0),
+  subscription_transaction_fee_percent numeric not null default 10
+    check (subscription_transaction_fee_percent >= 0 and subscription_transaction_fee_percent <= 100),
   booking_deposit_percent numeric not null default 30
     check (booking_deposit_percent >= 1 and booking_deposit_percent <= 100),
   maintenance_mode boolean not null default false,
@@ -1636,9 +1746,42 @@ create table if not exists public.platform_settings (
   updated_by uuid references auth.users(id) on delete set null
 );
 
+alter table public.platform_settings
+  add column if not exists subscription_monthly_fee_kobo integer not null default 1000000
+    check (subscription_monthly_fee_kobo > 0),
+  add column if not exists subscription_transaction_fee_percent numeric not null default 10
+    check (subscription_transaction_fee_percent >= 0 and subscription_transaction_fee_percent <= 100);
+
 insert into public.platform_settings (singleton)
 values (true)
 on conflict (singleton) do nothing;
+
+update public.platform_settings
+set default_platform_fee_percent = 15,
+    subscription_monthly_fee_kobo = 1000000,
+    subscription_transaction_fee_percent = 10,
+    updated_at = now()
+where singleton = true
+  and default_platform_fee_percent = 3;
+
+create or replace function public.get_owner_pricing_settings()
+returns table (
+  subscription_monthly_fee_kobo integer,
+  subscription_transaction_fee_percent numeric
+)
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select s.subscription_monthly_fee_kobo, s.subscription_transaction_fee_percent
+  from public.platform_settings s
+  where s.singleton = true
+    and auth.uid() is not null;
+$$;
+
+revoke all on function public.get_owner_pricing_settings() from public, anon;
+grant execute on function public.get_owner_pricing_settings() to authenticated;
 
 alter table public.platform_settings enable row level security;
 grant select on public.platform_settings to service_role;
@@ -1683,7 +1826,7 @@ as $$
 declare
   default_platform_fee numeric;
 begin
-  if new.fee_share_percent = 97 and new.platform_fee_percent = 3 then
+  if new.fee_share_percent = 85 and new.platform_fee_percent = 15 then
     select s.default_platform_fee_percent into default_platform_fee
     from public.platform_settings s
     where s.singleton = true;
@@ -1729,9 +1872,13 @@ create trigger admin_notifications_audit_log
   after insert on public.admin_notifications
   for each row execute function public.log_admin_notification_audit();
 
+drop function if exists public.admin_get_platform_settings();
+
 create or replace function public.admin_get_platform_settings()
 returns table (
   default_platform_fee_percent numeric,
+  subscription_monthly_fee_kobo integer,
+  subscription_transaction_fee_percent numeric,
   booking_deposit_percent numeric,
   maintenance_mode boolean,
   updated_at timestamptz,
@@ -1747,7 +1894,8 @@ begin
   end if;
 
   return query
-  select s.default_platform_fee_percent, s.booking_deposit_percent, s.maintenance_mode,
+  select s.default_platform_fee_percent, s.subscription_monthly_fee_kobo,
+    s.subscription_transaction_fee_percent, s.booking_deposit_percent, s.maintenance_mode,
     s.updated_at, u.email::text
   from public.platform_settings s
   left join auth.users u on u.id = s.updated_by
@@ -1755,13 +1903,20 @@ begin
 end;
 $$;
 
+drop function if exists public.admin_update_platform_settings(numeric, numeric, boolean);
+drop function if exists public.admin_update_platform_settings(numeric, integer, numeric, numeric, boolean);
+
 create or replace function public.admin_update_platform_settings(
   p_default_platform_fee_percent numeric,
+  p_subscription_monthly_fee_kobo integer,
+  p_subscription_transaction_fee_percent numeric,
   p_booking_deposit_percent numeric,
   p_maintenance_mode boolean
 )
 returns table (
   default_platform_fee_percent numeric,
+  subscription_monthly_fee_kobo integer,
+  subscription_transaction_fee_percent numeric,
   booking_deposit_percent numeric,
   maintenance_mode boolean,
   updated_at timestamptz,
@@ -1783,6 +1938,11 @@ begin
   if p_default_platform_fee_percent is null
     or p_default_platform_fee_percent < 0
     or p_default_platform_fee_percent > 100
+    or p_subscription_monthly_fee_kobo is null
+    or p_subscription_monthly_fee_kobo <= 0
+    or p_subscription_transaction_fee_percent is null
+    or p_subscription_transaction_fee_percent < 0
+    or p_subscription_transaction_fee_percent > 100
     or p_booking_deposit_percent is null
     or p_booking_deposit_percent < 1
     or p_booking_deposit_percent > 100
@@ -1803,10 +1963,14 @@ begin
   where u.id = auth.uid();
 
   if current_settings.default_platform_fee_percent is distinct from p_default_platform_fee_percent
+    or current_settings.subscription_monthly_fee_kobo is distinct from p_subscription_monthly_fee_kobo
+    or current_settings.subscription_transaction_fee_percent is distinct from p_subscription_transaction_fee_percent
     or current_settings.booking_deposit_percent is distinct from p_booking_deposit_percent
     or current_settings.maintenance_mode is distinct from p_maintenance_mode then
     update public.platform_settings s
     set default_platform_fee_percent = p_default_platform_fee_percent,
+        subscription_monthly_fee_kobo = p_subscription_monthly_fee_kobo,
+        subscription_transaction_fee_percent = p_subscription_transaction_fee_percent,
         booking_deposit_percent = p_booking_deposit_percent,
         maintenance_mode = p_maintenance_mode,
         updated_at = now(),
@@ -1826,11 +1990,15 @@ begin
       jsonb_build_object(
         'before', jsonb_build_object(
           'default_platform_fee_percent', current_settings.default_platform_fee_percent,
+          'subscription_monthly_fee_kobo', current_settings.subscription_monthly_fee_kobo,
+          'subscription_transaction_fee_percent', current_settings.subscription_transaction_fee_percent,
           'booking_deposit_percent', current_settings.booking_deposit_percent,
           'maintenance_mode', current_settings.maintenance_mode
         ),
         'after', jsonb_build_object(
           'default_platform_fee_percent', updated_settings.default_platform_fee_percent,
+          'subscription_monthly_fee_kobo', updated_settings.subscription_monthly_fee_kobo,
+          'subscription_transaction_fee_percent', updated_settings.subscription_transaction_fee_percent,
           'booking_deposit_percent', updated_settings.booking_deposit_percent,
           'maintenance_mode', updated_settings.maintenance_mode
         )
@@ -1842,6 +2010,8 @@ begin
 
   return query
   select updated_settings.default_platform_fee_percent,
+    updated_settings.subscription_monthly_fee_kobo,
+    updated_settings.subscription_transaction_fee_percent,
     updated_settings.booking_deposit_percent,
     updated_settings.maintenance_mode,
     updated_settings.updated_at,
@@ -1936,8 +2106,8 @@ $$;
 
 revoke all on function public.admin_get_platform_settings() from public, anon;
 grant execute on function public.admin_get_platform_settings() to authenticated;
-revoke all on function public.admin_update_platform_settings(numeric, numeric, boolean) from public, anon;
-grant execute on function public.admin_update_platform_settings(numeric, numeric, boolean) to authenticated;
+revoke all on function public.admin_update_platform_settings(numeric, integer, numeric, numeric, boolean) from public, anon;
+grant execute on function public.admin_update_platform_settings(numeric, integer, numeric, numeric, boolean) to authenticated;
 revoke all on function public.admin_list_audit_logs(integer, integer, text, text) from public, anon;
 grant execute on function public.admin_list_audit_logs(integer, integer, text, text) to authenticated;
 revoke all on function public.admin_daily_activity(date) from public, anon;
@@ -1959,6 +2129,9 @@ returns table (
   fee_share_percent numeric,
   platform_fee_percent numeric,
   fee_bearer text,
+  pricing_plan text,
+  subscription_status text,
+  subscription_current_period_end timestamptz,
   appointment_count bigint,
   gross_volume numeric
 )
@@ -1983,6 +2156,9 @@ begin
     b.fee_share_percent,
     b.platform_fee_percent,
     b.fee_bearer,
+    b.pricing_plan,
+    b.subscription_status,
+    b.subscription_current_period_end,
     coalesce(ap.appointment_count, 0)::bigint,
     coalesce(ap.gross_volume, 0)::numeric
   from public.businesses b
@@ -2021,7 +2197,7 @@ begin
     or p_fee_share_percent < 0 or p_fee_share_percent > 100
     or p_platform_fee_percent < 0 or p_platform_fee_percent > 100
     or p_fee_share_percent + p_platform_fee_percent <> 100
-    or p_fee_bearer not in ('subaccount', 'account') then
+    or p_fee_bearer <> 'subaccount' then
     raise exception 'Invalid fee configuration';
   end if;
 
@@ -2032,13 +2208,9 @@ begin
   if not found then
     raise exception 'Studio not found';
   end if;
-  if previous_settings.fee_bearer is distinct from p_fee_bearer
-    and previous_settings.paystack_subaccount_code is not null then
-    raise exception 'Processing-fee responsibility cannot change after the Paystack subaccount is created';
-  end if;
   if previous_settings.fee_share_percent is not distinct from p_fee_share_percent
     and previous_settings.platform_fee_percent is not distinct from p_platform_fee_percent
-    and previous_settings.fee_bearer is not distinct from p_fee_bearer then
+    and previous_settings.fee_bearer = 'subaccount' then
     return;
   end if;
 
@@ -2050,7 +2222,7 @@ begin
   set
     fee_share_percent = p_fee_share_percent,
     platform_fee_percent = p_platform_fee_percent,
-    fee_bearer = p_fee_bearer,
+    fee_bearer = 'subaccount',
     updated_at = now()
   where business_id = p_business_id;
 
@@ -2072,7 +2244,7 @@ begin
       'after', jsonb_build_object(
         'fee_share_percent', p_fee_share_percent,
         'platform_fee_percent', p_platform_fee_percent,
-        'fee_bearer', p_fee_bearer
+        'fee_bearer', 'subaccount'
       )
     )
   );
@@ -2450,6 +2622,9 @@ returns table (
   fee_share_percent numeric,
   platform_fee_percent numeric,
   fee_bearer text,
+  pricing_plan text,
+  subscription_status text,
+  subscription_current_period_end timestamptz,
   lifecycle_status text,
   suspension_reason text,
   suspended_at timestamptz,
@@ -2472,6 +2647,7 @@ begin
   select b.business_id, b.slug, b.business_name, b.owner_name, b.email, b.phone,
     b.location, b.paystack_subaccount_code, b.settlement_bank, b.account_number, b.account_name,
     b.fee_share_percent, b.platform_fee_percent, b.fee_bearer,
+    b.pricing_plan, b.subscription_status, b.subscription_current_period_end,
     b.lifecycle_status, b.suspension_reason, b.suspended_at, b.verification_status,
     b.verification_note, b.verified_at,
     coalesce(ap.appointment_count, 0)::bigint,

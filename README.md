@@ -4,7 +4,7 @@ Booka is a service-booking platform for independent businesses. Business owners 
 
 ## Features
 
-- Business onboarding and Supabase email/password authentication
+- Business onboarding with an explicit pricing-plan choice and Supabase email/password authentication
 - Business dashboard for managing business details, services, appointments, and clients
 - Public booking pages for individual businesses
 - Password recovery flow
@@ -53,7 +53,7 @@ ZEPTOMAIL_SMTP_FROM=
 
 Keep secret values private. Never expose `SUPABASE_SERVICE_ROLE_KEY`, `PAYSTACK_SECRET_KEY`, `CRON_SECRET`, or `ZEPTOMAIL_SMTP_PASSWORD` in browser code, commit them to GitHub, or assign them to a `NEXT_PUBLIC_` variable. The `.gitignore` file excludes `.env*` files.
 
-Use a Paystack test secret key (`sk_test_...`) for testing or a live secret key (`sk_live_...`) for production. Configure the Paystack webhook to send `charge.success`, refund, and transfer events to `https://<your-domain>/api/payments/webhook`; Paystack signs webhooks with the secret key. Set `NEXT_PUBLIC_SITE_URL` to a publicly reachable HTTPS origin for checkout; local payment testing requires a public HTTPS tunnel rather than `localhost`. Apply [`supabase/schema.sql`](./supabase/schema.sql) before enabling payments. Each studio must have a Paystack subaccount and settlement details configured by Booka.
+Use a Paystack test secret key (`sk_test_...`) for testing or a live secret key (`sk_live_...`) for production. Configure the Paystack webhook to send `charge.success`, refund, and transfer events to `https://<your-domain>/api/payments/webhook`; Paystack signs webhooks with the secret key. Set `NEXT_PUBLIC_SITE_URL` to a publicly reachable HTTPS origin for checkout; local payment testing requires a public HTTPS tunnel rather than `localhost`. Apply [`supabase/schema.sql`](./supabase/schema.sql) before enabling payments. Each studio must have a Paystack subaccount and settlement details configured by Booka. The default Booka fee is 15% of the full booking value and is collected once with the initial deposit. Paystack processing fees are charged to the studio subaccount for every deposit and balance payment.
 
 ### Paystack sandbox test checklist
 
@@ -110,7 +110,7 @@ The customer receives a booking confirmation email with a signed cancellation li
 
 Email delivery uses the ZeptoMail SMTP variables above.
 
-For an existing Supabase project, run the updated [`supabase/schema.sql`](./supabase/schema.sql) in the SQL Editor before deploying these features. It adds the `Cancelled` appointment status, per-item available appointment times, and an idempotency flag for booking notifications.
+For an existing Supabase project, run the updated [`supabase/schema.sql`](./supabase/schema.sql) in the SQL Editor before deploying these features. It requires new owners to choose a pricing plan and removes the database default, in addition to adding the `Cancelled` appointment status, per-item available appointment times, and an idempotency flag for booking notifications.
 
 ### Set up Supabase
 

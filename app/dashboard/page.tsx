@@ -89,7 +89,7 @@ function restrictRegionalSettings(settings: BusinessSettings): BusinessSettings 
 
 export default function DashboardPage() {
   const router = useRouter()
-  const [activeTab, setActiveTab] = useState<'Overview' | 'Appointments' | 'Services' | 'Payments' | 'Clients' | 'Insights' | 'Support' | 'Settings'>('Overview')
+  const [activeTab, setActiveTab] = useState<'Overview' | 'Appointments' | 'Services' | 'Payments' | 'Clients' | 'Analytics' | 'Support' | 'Settings'>('Overview')
   const [reportIssueTarget, setReportIssueTarget] = useState<ReportIssueTarget | null>(null)
   const [notificationsOpen, setNotificationsOpen] = useState(false)
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
@@ -145,41 +145,43 @@ export default function DashboardPage() {
     const initialize = async () => {
       try {
         const supabase = createSupabaseClient()
-        const { data: { user }, error } = await supabase.auth.getUser()
-        if (error) {
+        const { data: sessionData, error: sessionError } = await supabase.auth.getSession()
+        if (sessionError) {
           console.error('Dashboard Supabase session lookup failed:', {
-            status: error.status,
-            code: error.code,
-            message: error.message,
+            status: sessionError.status,
+            code: sessionError.code,
+            message: sessionError.message,
           })
-          throw new Error(`Checking your Supabase session: ${error.message}`)
+          router.replace('/login')
+          return
         }
+        const user = sessionData.session?.user
         if (!user) {
           router.replace('/login')
           return
         }
         if (!active) return
-        const selectedServices = Array.isArray(user.user_metadata.selected_services)
-          ? user.user_metadata.selected_services
-          : []
-        if (selectedServices.length > 0) {
-          const { error: servicesError } = await supabase.rpc('ensure_business_services', {
-            p_selected_services: selectedServices,
-          })
-          if (servicesError) throw servicesError
-        }
         let pendingLogoError: string | null = null
         const metadataBusinessId = user.user_metadata.business_id
-        if (typeof metadataBusinessId === 'string' && metadataBusinessId) {
-          const pendingLogoKey = `booka:pending-logo:${metadataBusinessId}`
+        const pendingLogoKeys = [
+          typeof metadataBusinessId === 'string' && metadataBusinessId
+            ? `booka:pending-logo:${metadataBusinessId}`
+            : null,
+          typeof user.email === 'string' && user.email
+            ? `booka:pending-logo-email:${user.email.trim().toLowerCase()}`
+            : null,
+        ].filter((key): key is string => key !== null)
+        if (pendingLogoKeys.length > 0) {
           try {
-            const pendingLogo = window.localStorage.getItem(pendingLogoKey)
+            const pendingLogo = pendingLogoKeys
+              .map((key) => window.localStorage.getItem(key))
+              .find((value): value is string => value !== null)
             if (pendingLogo) {
               if (!pendingLogo.startsWith('data:image/') || pendingLogo.length > 140_000) {
                 throw new Error('The saved onboarding logo is invalid. Upload it again from Dashboard → Settings.')
               }
               await saveBusinessLogo(user.id, pendingLogo)
-              window.localStorage.removeItem(pendingLogoKey)
+              pendingLogoKeys.forEach((key) => window.localStorage.removeItem(key))
             }
           } catch (error) {
             console.error('Could not save the onboarding logo:', error)
@@ -254,6 +256,11 @@ export default function DashboardPage() {
             (payload.new.balance_payment_status === 'paid' && previous?.balancePaymentStatus !== 'paid')
           ) {
             triggerBellBeep()
+          } else if (
+            payload.new.status === 'Cancelled' &&
+            previous?.status !== 'Cancelled'
+          ) {
+            triggerBellBeep()
           }
         }
         void refresh()
@@ -265,6 +272,65 @@ export default function DashboardPage() {
       .subscribe()
     return () => { void supabase.removeChannel(channel) }
   }, [authUserId, businessId])
+
+  useEffect(() => {
+    if (!authUserId) return
+    const reference = new URL(window.location.href).searchParams.get('subscription_reference')
+    if (!reference) return
+
+    let active = true
+    let attempts = 0
+    let timer: number | undefined
+    const verifySubscription = async () => {
+      try {
+        const supabase = createSupabaseClient()
+        const { data: sessionData } = await supabase.auth.getSession()
+        const accessToken = sessionData.session?.access_token
+        if (!accessToken) throw new Error('Your session expired while verifying the subscription.')
+        const response = await fetch('/api/payments/subscription/verify', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${accessToken}`,
+          },
+          body: JSON.stringify({ reference }),
+        })
+        const result = await response.json() as {
+          status?: string
+          currentPeriodEnd?: string
+          pending?: boolean
+          error?: string
+        }
+        if (!response.ok) throw new Error(result.error || 'Could not verify the subscription.')
+        if (result.status === 'active') {
+          const workspace = await loadBusinessWorkspace(authUserId)
+          if (!active) return
+          setBusinessSettings(restrictRegionalSettings(workspace.settings))
+          setPageError('')
+          const url = new URL(window.location.href)
+          url.searchParams.delete('subscription_reference')
+          window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`)
+          return
+        }
+        attempts += 1
+        if (active && attempts < 10) {
+          timer = window.setTimeout(() => void verifySubscription(), 2000)
+        } else if (active) {
+          setPageError('Subscription payment is still processing. Refresh this page in a moment.')
+        }
+      } catch (error) {
+        if (active) {
+          setPageError(error instanceof Error ? error.message : 'Could not verify the subscription.')
+        }
+      }
+    }
+
+    void verifySubscription()
+    return () => {
+      active = false
+      if (timer !== undefined) window.clearTimeout(timer)
+    }
+  }, [authUserId])
 
   // Trigger bell ring animation and audio chime
   const triggerBellBeep = () => {
@@ -496,6 +562,7 @@ export default function DashboardPage() {
   const [aptFilterMenuOpen, setAptFilterMenuOpen] = useState(false)
   const [aptDayRange, setAptDayRange] = useState<'All' | '7' | '30' | '90'>('All')
   const [revenueRange, setRevenueRange] = useState<7 | 30 | 90>(30)
+  const [analyticsRange, setAnalyticsRange] = useState<'7' | '30' | '90' | 'all'>('30')
 
   // Client search
   const [clientSearch, setClientSearch] = useState('')
@@ -520,11 +587,7 @@ export default function DashboardPage() {
       setPageError('Enter a category name.')
       return
     }
-    if (newSvcCategory === 'general' && !existingService) {
-      setPageError('Only Barbing, Spa, and Hair dressing categories can be added.')
-      return
-    }
-    if (!existingService) {
+    if (newSvcCategory !== 'general' && !existingService) {
       const expectedName = newSvcCategory === 'barbing'
         ? 'Barbing'
         : newSvcCategory === 'spa'
@@ -597,6 +660,14 @@ export default function DashboardPage() {
     setShowAddServiceModal(true)
   }
 
+  const handleStartAddingCustomService = () => {
+    setEditingServiceId(null)
+    setNewSvcName('')
+    setNewSvcDetail('')
+    setNewSvcCategory('general')
+    setShowAddServiceModal(true)
+  }
+
   const handleDeleteService = (id: string) => {
     void deleteService(id, businessId).then(() => {
       setServices((current) => current.filter((service) => service.id !== id))
@@ -625,6 +696,43 @@ export default function DashboardPage() {
 
   // Settings feedback
   const [settingsSaved, setSettingsSaved] = useState(false)
+  const [isStartingSubscription, setIsStartingSubscription] = useState(false)
+
+  const handleStartSubscription = async () => {
+    setIsStartingSubscription(true)
+    setPageError('')
+    try {
+      const supabase = createSupabaseClient()
+      const { data: sessionData } = await supabase.auth.getSession()
+      const accessToken = sessionData.session?.access_token
+      if (!accessToken) throw new Error('Your session has expired. Sign in again.')
+
+      const response = await fetch('/api/payments/subscription/initialize', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+        },
+      })
+      const result = await response.json() as { authorizationUrl?: string; error?: string }
+      if (!response.ok || !result.authorizationUrl) {
+        throw new Error(result.error || 'Could not start the subscription payment.')
+      }
+      window.location.assign(result.authorizationUrl)
+    } catch (error) {
+      setPageError(error instanceof Error ? error.message : 'Could not start the subscription payment.')
+      setIsStartingSubscription(false)
+    }
+  }
+
+  const subscriptionIsActive =
+    businessSettings.pricingPlan === 'monthly_subscription' &&
+    businessSettings.subscriptionStatus === 'active' &&
+    Boolean(
+      businessSettings.subscriptionCurrentPeriodEnd &&
+      Date.parse(businessSettings.subscriptionCurrentPeriodEnd) > Date.now()
+    )
+  const needsSubscriptionPayment =
+    businessSettings.pricingPlan === 'monthly_subscription' && !subscriptionIsActive
 
   // Handle Logo Upload via FileReader
   const handleLogoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -688,8 +796,15 @@ export default function DashboardPage() {
     { label: 'Appointments' as const, icon: CalendarDays },
     { label: 'Payments' as const, icon: CreditCard },
     { label: 'Support' as const, icon: LifeBuoy },
-    { label: 'Insights' as const, icon: BarChart3 },
+    { label: 'Analytics' as const, icon: BarChart3 },
     { label: 'Settings' as const, icon: Settings },
+  ]
+
+  const mobileBottomNavigation = [
+    { label: 'Overview' as const, icon: LayoutDashboard },
+    { label: 'Appointments' as const, icon: CalendarDays },
+    { label: 'Payments' as const, icon: CreditCard },
+    { label: 'Support' as const, icon: LifeBuoy },
   ]
 
   const openMobileTab = (tab: (typeof navigation)[number]['label']) => {
@@ -770,9 +885,58 @@ export default function DashboardPage() {
   // Three-dot action status modifier
   const updateAppointmentStatusAction = async (
     id: string,
-    status: 'Half Paid' | 'Fully Paid' | 'Archived' | 'Confirmed'
+    status: 'Half Paid' | 'Fully Paid' | 'Archived' | 'Confirmed' | 'Cancelled'
   ) => {
     try {
+      if (status === 'Archived') {
+        if (!window.confirm('Permanently delete this appointment? This cannot be undone.')) return
+        const supabase = createSupabaseClient()
+        const { data: sessionData } = await supabase.auth.getSession()
+        const accessToken = sessionData.session?.access_token
+        if (!accessToken) throw new Error('Your session has expired. Sign in again.')
+        const response = await fetch('/api/booking/owner-delete', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${accessToken}`,
+          },
+          body: JSON.stringify({ appointmentId: id }),
+        })
+        const result = await response.json() as { deleted?: boolean; error?: string }
+        if (!response.ok || !result.deleted) {
+          throw new Error(result.error || 'Could not permanently delete this appointment.')
+        }
+        setAppointments((current) => current.filter((appointment) => appointment.id !== id))
+        setPageError('')
+        setOpenActionDropdownId(null)
+        return
+      }
+      if (status === 'Cancelled') {
+        if (!window.confirm('Cancel this booking? The customer will be notified.')) return
+        const supabase = createSupabaseClient()
+        const { data: sessionData } = await supabase.auth.getSession()
+        const accessToken = sessionData.session?.access_token
+        if (!accessToken) throw new Error('Your session has expired. Sign in again.')
+        const response = await fetch('/api/booking/owner-cancel', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${accessToken}`,
+          },
+          body: JSON.stringify({ appointmentId: id }),
+        })
+        const result = await response.json() as { cancelled?: boolean; error?: string }
+        if (!response.ok || !result.cancelled) {
+          throw new Error(result.error || 'Could not cancel this booking.')
+        }
+        setAppointments((current) => current.map((appointment) =>
+          appointment.id === id ? { ...appointment, status: 'Cancelled' } : appointment
+        ))
+        setPageError('')
+        setOpenActionDropdownId(null)
+        triggerBellBeep()
+        return
+      }
       await updateAppointmentStatus(id, businessId, status)
       setAppointments((current) => current.map((appointment) =>
         appointment.id === id ? { ...appointment, status } : appointment
@@ -859,37 +1023,64 @@ export default function DashboardPage() {
   const returningClientsPercent = clients.length
     ? Math.round((clients.filter((client) => client.totalBookings > 1).length / clients.length) * 100)
     : 0
-  const bookableAppointments = appointments.filter((appointment) =>
-    appointment.status !== 'Rejected' && appointment.status !== 'Cancelled'
-  )
-  const serviceBookingCounts = new Map<string, number>()
-  bookableAppointments.forEach((appointment) => {
-    const serviceName = appointment.serviceName.trim()
-    if (serviceName) {
-      serviceBookingCounts.set(serviceName, (serviceBookingCounts.get(serviceName) ?? 0) + 1)
-    }
-  })
-  const mostBookedService = [...serviceBookingCounts.entries()]
-    .sort((first, second) => second[1] - first[1])[0]
   const todayBusinessDate = BUSINESS_DATE_FORMATTER.format(new Date())
-  const currentBusinessMonth = todayBusinessDate.slice(0, 7)
-  const paidBookingsThisMonth = appointments.filter((appointment) =>
-    appointment.payment_status === 'paid' &&
-    appointment.createdAt &&
-    BUSINESS_DATE_FORMATTER.format(new Date(appointment.createdAt)).slice(0, 7) === currentBusinessMonth
-  )
-  const depositsThisMonthKobo = paidBookingsThisMonth.reduce(
-    (total, appointment) => total + appointment.deposit_paid_kobo,
-    0
-  )
   const todayAppointments = appointments.filter((appointment) =>
     appointment.date === todayBusinessDate &&
     appointment.status !== 'Rejected' &&
     appointment.status !== 'Archived' &&
     appointment.status !== 'Cancelled'
   )
-  const paidBookingsToday = todayAppointments.filter((appointment) => appointment.payment_status === 'paid').length
-  const pendingBookingsToday = todayAppointments.filter((appointment) => appointment.status === 'Pending').length
+  const analyticsRangeStart = new Date(`${todayBusinessDate}T00:00:00.000Z`)
+  if (analyticsRange !== 'all') {
+    analyticsRangeStart.setUTCDate(analyticsRangeStart.getUTCDate() - Number(analyticsRange) + 1)
+  }
+  const analyticsRangeStartKey = analyticsRangeStart.toISOString().slice(0, 10)
+  const analyticsAppointments = appointments.filter((appointment) => {
+    if (analyticsRange === 'all') return true
+    if (!appointment.createdAt) return false
+    const createdAt = new Date(appointment.createdAt)
+    if (Number.isNaN(createdAt.getTime())) return false
+    const bookingDate = BUSINESS_DATE_FORMATTER.format(createdAt)
+    return bookingDate >= analyticsRangeStartKey && bookingDate <= todayBusinessDate
+  })
+  const analyticsActiveAppointments = analyticsAppointments.filter((appointment) =>
+    appointment.status !== 'Rejected' && appointment.status !== 'Cancelled'
+  )
+  const analyticsBookingValue = analyticsActiveAppointments.reduce(
+    (total, appointment) => total + appointment.amount,
+    0
+  )
+  const analyticsCollectedKobo = analyticsAppointments.reduce((total, appointment) => {
+    const deposit = appointment.payment_status === 'paid' ? appointment.deposit_paid_kobo : 0
+    const balance = appointment.balancePaymentStatus === 'paid' ? appointment.balancePaidKobo ?? 0 : 0
+    return total + deposit + balance
+  }, 0)
+  const analyticsPaidBookingCount = analyticsAppointments.filter((appointment) =>
+    appointment.payment_status === 'paid' || appointment.balancePaymentStatus === 'paid'
+  ).length
+  const analyticsCancelledCount = analyticsAppointments.filter((appointment) =>
+    appointment.status === 'Cancelled' || appointment.status === 'Rejected'
+  ).length
+  const analyticsCancellationRate = analyticsAppointments.length
+    ? Math.round((analyticsCancelledCount / analyticsAppointments.length) * 100)
+    : null
+  const analyticsBookingsByService = new Map<string, number>()
+  analyticsActiveAppointments.forEach((appointment) => {
+    const serviceName = appointment.serviceName.trim() || 'Other services'
+    analyticsBookingsByService.set(
+      serviceName,
+      (analyticsBookingsByService.get(serviceName) ?? 0) + 1
+    )
+  })
+  const analyticsTopServices = [...analyticsBookingsByService.entries()]
+    .sort((first, second) => second[1] - first[1])
+    .slice(0, 5)
+  const analyticsTopServiceCount = analyticsTopServices[0]?.[1] ?? 0
+  const returningClientCount = clients.filter((client) => client.totalBookings > 1).length
+  const singleBookingClientCount = clients.filter((client) => client.totalBookings === 1).length
+  const analyticsReturningClientRate = clients.length
+    ? Math.round((returningClientCount / clients.length) * 100)
+    : null
   const paidCount = appointments.filter((a) =>
     a.status === 'Half Paid' || a.status === 'Fully Paid' || a.status === 'Paid' || a.payment_status === 'paid'
   ).length
@@ -921,7 +1112,14 @@ export default function DashboardPage() {
 
   if (welcomeOpen) {
     return (
-      <main className="grid min-h-screen place-items-center bg-black/55 px-6 py-10">
+      <main
+        className="grid min-h-screen place-items-center bg-black/55 px-6 py-10"
+        onClick={(event) => {
+          if (event.target === event.currentTarget && !isDismissingWelcome) {
+            void handleDismissWelcome()
+          }
+        }}
+      >
         <div
           role="dialog"
           aria-modal="true"
@@ -957,12 +1155,12 @@ export default function DashboardPage() {
   return (
     <div className="flex min-h-screen bg-[#f3efe9] text-[#211f1c]">
       {pageError && (
-        <div role="alert" className="fixed bottom-4 right-4 z-50 max-w-md rounded-xl bg-[#fff0eb] px-4 py-3 text-sm text-[#a9432e] shadow-lg">
+        <div role="alert" className="fixed bottom-20 right-4 z-50 max-w-[calc(100vw-2rem)] rounded-xl bg-[#fff0eb] px-4 py-3 text-sm text-[#a9432e] shadow-lg lg:bottom-4 lg:max-w-md">
           {pageError}
         </div>
       )}
       {mobileMenuOpen && (
-        <div className="fixed inset-0 z-50 lg:hidden">
+        <div className="fixed inset-0 z-[70] lg:hidden">
           <button
             ref={mobileMenuBackdropRef}
             type="button"
@@ -1379,7 +1577,29 @@ export default function DashboardPage() {
       </header>
 
         {/* Workspace Body Content */}
-        <div className="flex-1 px-5 py-6 md:px-8 md:py-8 xl:px-12">
+        <div className="flex-1 px-5 py-6 pb-24 md:px-8 md:py-8 md:pb-24 lg:pb-8 xl:px-12">
+          {needsSubscriptionPayment && (
+            <section
+              role="region"
+              aria-label="Monthly subscription activation"
+              className="mb-6 flex flex-col gap-4 rounded-2xl border border-[#e6c6a5] bg-[#fff7ed] p-5 sm:flex-row sm:items-center sm:justify-between"
+            >
+              <div>
+                <h2 className="text-sm font-semibold text-[#6e421b]">Pay to activate your booking page</h2>
+                <p className="mt-1 text-xs leading-5 text-[#805c38]">
+                  Your monthly plan is selected. Your booking page will go live after Booka verifies your subscription payment.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={isStartingSubscription}
+                onClick={() => void handleStartSubscription()}
+                className="inline-flex shrink-0 items-center justify-center rounded-full bg-[#1e1c1a] px-5 py-3 text-xs font-semibold text-white transition hover:bg-[#d46b4f] disabled:cursor-wait disabled:opacity-50"
+              >
+                {isStartingSubscription ? 'Opening Paystack…' : 'Pay monthly subscription'}
+              </button>
+            </section>
+          )}
           {/* ============================================================== */}
           {/* TAB 1: OVERVIEW PAGE (CONTAINS TIME GREETING ONLY HERE)         */}
           {/* ============================================================== */}
@@ -1724,16 +1944,14 @@ export default function DashboardPage() {
                                       <CheckCircle2 size={14} /> Fully Paid
                                     </button>
 
-                                    {/* 3. Archived */}
-                                    {apt.status !== 'Archived' && (
-                                      <button
-                                        type="button"
-                                        onClick={() => void updateAppointmentStatusAction(apt.id, 'Archived')}
-                                        className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-xs font-semibold text-[#756f69] hover:bg-[#f1ece5] transition"
-                                      >
-                                        <Archive size={14} /> Archived
-                                      </button>
-                                    )}
+                                    {/* 3. Permanent delete */}
+                                    <button
+                                      type="button"
+                                      onClick={() => void updateAppointmentStatusAction(apt.id, 'Archived')}
+                                      className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-xs font-semibold text-[#c0593c] hover:bg-[#ffe7df] transition"
+                                    >
+                                      <Archive size={14} /> Archived
+                                    </button>
 
                                     {/* 4. Confirmed */}
                                     <button
@@ -1743,6 +1961,16 @@ export default function DashboardPage() {
                                     >
                                       <CheckCircle2 size={14} /> Confirmed
                                     </button>
+
+                                    {apt.status !== 'Cancelled' && (
+                                      <button
+                                        type="button"
+                                        onClick={() => void updateAppointmentStatusAction(apt.id, 'Cancelled')}
+                                        className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-xs font-semibold text-[#c0593c] hover:bg-[#ffe7df] transition"
+                                      >
+                                        <X size={14} /> Cancel booking
+                                      </button>
+                                    )}
 
                                   </div>,
                                   document.body
@@ -2002,6 +2230,7 @@ export default function DashboardPage() {
                 services={services}
                 businessId={businessId}
                 onAddService={handleStartAddingService}
+                onAddCustomService={handleStartAddingCustomService}
                 onEditService={handleEditService}
                 onDeleteService={handleDeleteService}
                 onUpdateServiceActive={updateServiceActive}
@@ -2011,7 +2240,15 @@ export default function DashboardPage() {
 
               {/* Add or edit service modal */}
               {showAddServiceModal && (
-                <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-sm">
+                <div
+                  className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-sm"
+                  onClick={(event) => {
+                    if (event.target === event.currentTarget) {
+                      setShowAddServiceModal(false)
+                      setEditingServiceId(null)
+                    }
+                  }}
+                >
                   <div className="w-full max-w-md rounded-[28px] border border-[#e5ddd4] bg-[#fffdf9] p-6 shadow-2xl">
                     <div className="flex items-center justify-between border-b border-[#eee7df] pb-3">
                       <div>
@@ -2038,8 +2275,13 @@ export default function DashboardPage() {
                         <input
                           required
                           value={newSvcName}
-                          readOnly
-                          className="cursor-not-allowed bg-[#f8f5f0]"
+                          maxLength={80}
+                          onChange={(event) => setNewSvcName(event.target.value)}
+                          readOnly={newSvcCategory !== 'general'}
+                          placeholder={newSvcCategory === 'general' ? 'e.g. Nail care' : undefined}
+                          className={newSvcCategory === 'general'
+                            ? 'bg-white'
+                            : 'cursor-not-allowed bg-[#f8f5f0]'}
                         />
                       </label>
 
@@ -2050,7 +2292,7 @@ export default function DashboardPage() {
                           value={
                             newSvcCategory === 'barbing' ? 'Barbing'
                               : newSvcCategory === 'spa' ? 'Spa'
-                                : newSvcCategory === 'general' ? 'General (existing category)'
+                                : newSvcCategory === 'general' ? 'Custom service'
                                   : 'Hair dressing'
                           }
                           className="cursor-not-allowed bg-[#f8f5f0]"
@@ -2177,48 +2419,167 @@ export default function DashboardPage() {
           )}
 
           {/* ============================================================== */}
-          {/* TAB 4: INSIGHTS & ANALYTICS                                    */}
+          {/* TAB 4: ANALYTICS                                               */}
           {/* ============================================================== */}
-          {activeTab === 'Insights' && (
+          {activeTab === 'Analytics' && (
             <div className="space-y-6">
-              <div className="rounded-[28px] border border-[#e5ddd4] bg-[#fffdf9] p-6 md:p-8 shadow-sm">
-                <h2 className="text-2xl font-semibold tracking-[-.04em]">Business Insights & Revenue Growth</h2>
-                <p className="mt-1 text-xs text-[#8c847c]">
-                  Verified deposits this month, today’s bookings, and your most-requested service.
+              <section className="rounded-[28px] border border-[#e5ddd4] bg-[#fffdf9] p-5 shadow-sm sm:p-6 md:p-8">
+                <div className="flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between">
+                  <div>
+                    <p className="eyebrow text-[#d46b4f]">Business performance</p>
+                    <h1 className="mt-2 text-3xl font-semibold tracking-[-.05em]">Analytics</h1>
+                    <p className="mt-2 max-w-2xl text-sm leading-6 text-[#8c847c]">
+                      Review booking activity, verified payments, service demand, and customer retention.
+                    </p>
+                  </div>
+                  <div
+                    className="flex w-fit max-w-full flex-wrap rounded-full border border-[#e5ddd4] bg-[#f7f2eb] p-1 text-xs font-semibold"
+                    role="group"
+                    aria-label="Analytics booking date range"
+                  >
+                    {([
+                      ['7', '7 days'],
+                      ['30', '30 days'],
+                      ['90', '90 days'],
+                      ['all', 'All time'],
+                    ] as const).map(([range, label]) => (
+                      <button
+                        key={range}
+                        type="button"
+                        onClick={() => setAnalyticsRange(range)}
+                        aria-pressed={analyticsRange === range}
+                        className={cn(
+                          'rounded-full px-3 py-2 transition',
+                          analyticsRange === range
+                            ? 'bg-[#211f1c] text-white shadow-sm'
+                            : 'text-[#756f69] hover:text-[#211f1c]'
+                        )}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <p className="mt-4 text-[11px] text-[#8c847c]">
+                  Summary and service demand use booking creation date in Lagos time. The activity chart has its own range; customer retention is all-time.
                 </p>
 
-                <div className="mt-6 grid gap-5 md:grid-cols-3">
-                  <div className="rounded-2xl bg-[#efe0d7] p-5">
-                    <p className="eyebrow text-[#9e503b]">Verified Deposits This Month</p>
-                    <h3 className="mt-2 text-xl font-semibold">{NAIRA_FORMATTER.format(depositsThisMonthKobo / 100)}</h3>
-                    <p className="mt-2 text-xs leading-5 text-[#756c64]">
-                      Across {paidBookingsThisMonth.length} paid {paidBookingsThisMonth.length === 1 ? 'booking' : 'bookings'} created this month.
+                <div className="mt-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+                  <article className="rounded-2xl border border-[#f0d7cc] bg-[#fff5f0] p-5">
+                    <p className="text-xs font-medium text-[#9e503b]">Payments recorded</p>
+                    <p className="mt-2 break-words text-2xl font-semibold tracking-[-.04em]">
+                      {NAIRA_FORMATTER.format(analyticsCollectedKobo / 100)}
                     </p>
-                  </div>
-                  <div className="rounded-2xl bg-[#e7f2ea] p-5">
-                    <p className="eyebrow text-[#528361]">Today’s Appointments</p>
-                    <h3 className="mt-2 text-xl font-semibold">
-                      {todayAppointments.length} {todayAppointments.length === 1 ? 'Booking' : 'Bookings'}
-                    </h3>
-                    <p className="mt-2 text-xs leading-5 text-[#4e7d5d]">
-                      {paidBookingsToday} paid {paidBookingsToday === 1 ? 'deposit' : 'deposits'} · {pendingBookingsToday} awaiting confirmation.
+                    <p className="mt-2 text-xs leading-5 text-[#8c756a]">
+                      Verified deposits and paid balances; refunds are not deducted.
                     </p>
-                  </div>
-                  <div className="rounded-2xl bg-[#eee7ff] p-5">
-                    <p className="eyebrow text-[#7253cb]">Most Booked Service · All Time</p>
-                    <h3 className="mt-2 text-xl font-semibold">{mostBookedService?.[0] ?? 'No bookings yet'}</h3>
-                    <p className="mt-2 text-xs leading-5 text-[#5c4794]">
-                      {mostBookedService
-                        ? `${mostBookedService[1]} of ${bookableAppointments.length} recorded bookings.`
-                        : 'Your most-booked service will appear when you receive bookings.'}
+                  </article>
+                  <article className="rounded-2xl border border-[#e5ddd4] bg-[#fbfaf7] p-5">
+                    <p className="text-xs font-medium text-[#756f69]">Booking value</p>
+                    <p className="mt-2 break-words text-2xl font-semibold tracking-[-.04em]">
+                      {NAIRA_FORMATTER.format(analyticsBookingValue)}
                     </p>
-                  </div>
+                    <p className="mt-2 text-xs leading-5 text-[#8c847c]">
+                      {analyticsActiveAppointments.length} active bookings; excludes cancelled and rejected.
+                    </p>
+                  </article>
+                  <article className="rounded-2xl border border-[#dce9df] bg-[#f1f8f2] p-5">
+                    <p className="text-xs font-medium text-[#528361]">Bookings created</p>
+                    <p className="mt-2 text-2xl font-semibold tracking-[-.04em]">{analyticsAppointments.length}</p>
+                    <p className="mt-2 text-xs leading-5 text-[#64806a]">
+                      {analyticsPaidBookingCount} {analyticsPaidBookingCount === 1 ? 'booking has' : 'bookings have'} a verified payment.
+                    </p>
+                  </article>
+                  <article className="rounded-2xl border border-[#e5ddd4] bg-[#f7f2eb] p-5">
+                    <p className="text-xs font-medium text-[#756f69]">Cancelled / rejected</p>
+                    <p className="mt-2 text-2xl font-semibold tracking-[-.04em]">
+                      {analyticsCancellationRate === null ? '—' : `${analyticsCancellationRate}%`}
+                    </p>
+                    <p className="mt-2 text-xs leading-5 text-[#8c847c]">
+                      {analyticsCancelledCount} of {analyticsAppointments.length} bookings in this period.
+                    </p>
+                  </article>
                 </div>
+              </section>
 
-                <div className="mt-8">
-                  <h3 className="text-base font-semibold">Booking activity</h3>
-                  <UsageChart appointments={appointments} />
-                </div>
+              <UsageChart appointments={analyticsAppointments} />
+
+              <div className="grid gap-5 xl:grid-cols-[1.3fr_.7fr]">
+                <section className="rounded-[28px] border border-[#e5ddd4] bg-[#fffdf9] p-5 shadow-sm sm:p-6 md:p-7">
+                  <div>
+                    <p className="eyebrow text-[#8c8177]">Demand</p>
+                    <h2 className="mt-1 text-xl font-semibold tracking-[-.04em]">Top services</h2>
+                    <p className="mt-1 text-xs text-[#8c847c]">
+                      Active bookings created in the selected period, ranked by service.
+                    </p>
+                  </div>
+                  {analyticsTopServices.length > 0 ? (
+                    <div className="mt-6 space-y-5">
+                      {analyticsTopServices.map(([serviceName, bookingCount], index) => (
+                        <div key={serviceName}>
+                          <div className="flex items-center justify-between gap-3 text-sm">
+                            <span className="min-w-0 truncate font-medium">{serviceName}</span>
+                            <span className="shrink-0 text-xs text-[#756f69]">
+                              {bookingCount} {bookingCount === 1 ? 'booking' : 'bookings'}
+                            </span>
+                          </div>
+                          <div
+                            className="mt-2 h-2 overflow-hidden rounded-full bg-[#f0ebe4]"
+                            role="progressbar"
+                            aria-label={`${serviceName} booking share`}
+                            aria-valuemin={0}
+                            aria-valuemax={100}
+                            aria-valuenow={analyticsTopServiceCount
+                              ? Math.round((bookingCount / analyticsTopServiceCount) * 100)
+                              : 0}
+                          >
+                            <div
+                              className={cn(
+                                'h-full rounded-full',
+                                index === 0 ? 'bg-[#d46b4f]' : index === 1 ? 'bg-[#e89b80]' : 'bg-[#caa08f]'
+                              )}
+                              style={{
+                                width: `${analyticsTopServiceCount
+                                  ? (bookingCount / analyticsTopServiceCount) * 100
+                                  : 0}%`,
+                              }}
+                            />
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="mt-6 rounded-2xl bg-[#f7f2eb] px-4 py-6 text-sm text-[#8c847c]">
+                      Service demand will appear once you receive active bookings in this period.
+                    </p>
+                  )}
+                </section>
+
+                <section className="rounded-[28px] border border-[#e5ddd4] bg-[#fffdf9] p-5 shadow-sm sm:p-6 md:p-7">
+                  <p className="eyebrow text-[#8c8177]">Customers · All time</p>
+                  <h2 className="mt-1 text-xl font-semibold tracking-[-.04em]">Customer retention</h2>
+                  <div className="mt-6 flex items-end justify-between gap-4">
+                    <div>
+                      <p className="text-4xl font-semibold tracking-[-.06em]">
+                        {analyticsReturningClientRate === null ? '—' : `${analyticsReturningClientRate}%`}
+                      </p>
+                      <p className="mt-1 text-xs text-[#8c847c]">customers with more than one booking</p>
+                    </div>
+                    <div className="grid size-16 shrink-0 place-items-center rounded-full bg-[#e7f2ea] text-sm font-semibold text-[#528361]">
+                      {clients.length ? `${returningClientCount}/${clients.length}` : '—'}
+                    </div>
+                  </div>
+                  <div className="mt-6 grid grid-cols-2 gap-3 border-t border-[#eee7df] pt-4">
+                    <div>
+                      <p className="text-[11px] text-[#8c847c]">Returning customers</p>
+                      <p className="mt-1 text-lg font-semibold">{returningClientCount}</p>
+                    </div>
+                    <div>
+                      <p className="text-[11px] text-[#8c847c]">Single-booking customers</p>
+                      <p className="mt-1 text-lg font-semibold">{singleBookingClientCount}</p>
+                    </div>
+                  </div>
+                </section>
               </div>
             </div>
           )}
@@ -2445,6 +2806,88 @@ export default function DashboardPage() {
                 <div className="rounded-[28px] border border-[#e5ddd4] bg-[#fffdf9] p-6 md:p-8 shadow-sm">
                   <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
                     <div>
+                      <h3 className="text-base font-semibold">Booka pricing plan</h3>
+                      <p className="mt-1 max-w-2xl text-xs leading-5 text-[#8c847c]">
+                        Pay-as-you-go charges 15% of each full booking value. The subscription plan charges a monthly fee and {businessSettings.subscriptionTransactionFeePercent}% per booking.
+                      </p>
+                    </div>
+                    <span className={cn(
+                      'inline-flex w-fit rounded-full px-3 py-1 text-[11px] font-semibold',
+                      subscriptionIsActive
+                        ? 'bg-[#e7f2ea] text-[#528361]'
+                        : 'bg-[#f1ece5] text-[#756f69]'
+                    )}>
+                      {subscriptionIsActive
+                        ? 'Subscription active'
+                        : businessSettings.pricingPlan === 'monthly_subscription'
+                          ? 'Subscription selected'
+                          : businessSettings.pricingPlan === 'payg'
+                            ? 'Pay-as-you-go selected'
+                            : 'Choose a pricing plan'}
+                    </span>
+                  </div>
+                  <div className="mt-5 grid gap-3 sm:grid-cols-2">
+                    <div className="rounded-2xl border border-[#eee7df] bg-[#fbfaf7] p-4">
+                      <p className="text-sm font-semibold">Pay-as-you-go</p>
+                      <p className="mt-1 text-xs text-[#8c847c]">15% of the full booking value, collected with the initial deposit.</p>
+                    </div>
+                    <div className="rounded-2xl border border-[#eee7df] bg-[#fbfaf7] p-4">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <p className="text-sm font-semibold">Monthly subscription</p>
+                        <span className="rounded-full bg-[#f1ece5] px-2.5 py-0.5 text-[10px] font-semibold text-[#756f69]">
+                          On demand
+                        </span>
+                      </div>
+                      <p className="mt-1 text-xs text-[#8c847c]">
+                        ₦{(businessSettings.subscriptionMonthlyFeeKobo / 100).toLocaleString('en-NG')} per month plus {businessSettings.subscriptionTransactionFeePercent}% per booking. Available on demand — contact Booka support to request it.
+                      </p>
+                    </div>
+                  </div>
+                  {!subscriptionIsActive ? (
+                    businessSettings.pricingPlan === 'monthly_subscription' ? (
+                      <button
+                        type="button"
+                        disabled={isStartingSubscription}
+                        onClick={() => void handleStartSubscription()}
+                        className="mt-4 inline-flex items-center justify-center rounded-full bg-[#1e1c1a] px-5 py-3 text-xs font-semibold text-white transition hover:bg-[#d46b4f] disabled:cursor-wait disabled:opacity-50"
+                      >
+                        {isStartingSubscription ? 'Opening Paystack…' : 'Pay monthly subscription'}
+                      </button>
+                    ) : (
+                      <div className="mt-4 flex flex-wrap items-center gap-3">
+                        <button
+                          type="button"
+                          onClick={() => setActiveTab('Support')}
+                          className="inline-flex items-center justify-center rounded-full bg-[#1e1c1a] px-5 py-3 text-xs font-semibold text-white transition hover:bg-[#d46b4f]"
+                        >
+                          Contact Booka support
+                        </button>
+                        <a
+                          href="mailto:support@booka.com?subject=Monthly%20Subscription%20Request"
+                          className="text-xs font-semibold text-[#d46b4f] underline underline-offset-4 hover:text-[#b7553b]"
+                        >
+                          Email support@booka.com
+                        </a>
+                      </div>
+                    )
+                  ) : (
+                    <p className="mt-4 text-xs text-[#756f69]">
+                      Renews on{' '}
+                      {businessSettings.subscriptionCurrentPeriodEnd
+                        ? new Date(businessSettings.subscriptionCurrentPeriodEnd).toLocaleDateString('en-NG', {
+                            day: 'numeric',
+                            month: 'long',
+                            year: 'numeric',
+                          })
+                        : 'the next billing date'}
+                      .
+                    </p>
+                  )}
+                </div>
+
+                <div className="rounded-[28px] border border-[#e5ddd4] bg-[#fffdf9] p-6 md:p-8 shadow-sm">
+                  <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+                    <div>
                       <h3 className="text-base font-semibold">Paystack payments & payouts</h3>
                       <p className="mt-1 max-w-2xl text-xs leading-5 text-[#8c847c]">
                         Booka processes customer deposits and balances through Paystack. Contact Booka to configure
@@ -2466,6 +2909,48 @@ export default function DashboardPage() {
           {activeTab === 'Support' && <SupportPanel refreshSignal={notifications.length} />}
         </div>
       </main>
+
+      <nav
+        aria-label="Primary mobile navigation"
+        className="fixed inset-x-0 bottom-0 z-[60] grid h-[calc(68px+env(safe-area-inset-bottom))] grid-cols-4 border-t border-[#dfd6cd] bg-[#fffdf9]/98 px-2 pt-2 pb-[env(safe-area-inset-bottom)] shadow-[0_-8px_24px_rgba(33,31,28,0.08)] backdrop-blur-lg lg:hidden"
+      >
+        {mobileBottomNavigation.map(({ label, icon: Icon }) => {
+          const isActive = activeTab === label
+          const displayLabel = label === 'Appointments'
+            ? 'Appointment'
+            : label === 'Payments'
+              ? 'Payment'
+              : label
+
+          return (
+            <button
+              key={label}
+              type="button"
+              onClick={() => {
+                setActiveTab(label)
+                window.scrollTo({ top: 0, behavior: 'smooth' })
+              }}
+              aria-current={isActive ? 'page' : undefined}
+              className={cn(
+                'flex min-w-0 flex-col items-center justify-start gap-1 rounded-2xl px-1 py-1 text-[10px] font-semibold transition',
+                isActive
+                  ? 'text-[#d46b4f]'
+                  : 'text-[#756f69] hover:text-[#211f1c]'
+              )}
+            >
+              <span
+                className={cn(
+                  'grid size-8 place-items-center rounded-full transition',
+                  isActive && 'bg-[#f7ddd3]'
+                )}
+              >
+                <Icon size={18} strokeWidth={isActive ? 2.4 : 2} />
+              </span>
+              <span className="truncate">{displayLabel}</span>
+            </button>
+          )
+        })}
+      </nav>
 
       <ReportIssueModal
         target={reportIssueTarget}

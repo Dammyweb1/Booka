@@ -146,7 +146,7 @@ begin
         between 1 and 2147483647
       and nullif(trim(coalesce(b.paystack_subaccount_code, '')), '') is not null
       and b.platform_fee_percent between 0 and 100
-      and b.fee_bearer in ('account', 'subaccount')
+      and b.fee_bearer = 'subaccount'
     order by appointment.starts_at
     limit greatest(1, least(coalesce(p_limit, 50), 100))
     for update of a skip locked

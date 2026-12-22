@@ -15,7 +15,17 @@ export default function PWAInstallPrompt() {
   const [isDismissed, setIsDismissed] = useState(false)
 
   useEffect(() => {
-    // Register service worker if supported
+    if (process.env.NODE_ENV === 'development') {
+      if ('serviceWorker' in navigator) {
+        void navigator.serviceWorker.getRegistrations().then((registrations) => {
+          registrations.forEach((registration) => {
+            void registration.unregister()
+          })
+        })
+      }
+      return
+    }
+
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker
         .register('/sw.js')

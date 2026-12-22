@@ -1,5 +1,12 @@
 import { createClient } from '@supabase/supabase-js'
-import { getPaystackCheckoutUrl, paystackRequest } from '@/lib/paystack'
+import {
+  calculatePlatformFeeKobo,
+  getEffectivePlatformFeePercent,
+  getPaystackCheckoutUrl,
+  hasActiveMonthlySubscription,
+  PAYSTACK_FEE_BEARER,
+  paystackRequest,
+} from '@/lib/paystack'
 import { parseAppointmentTime } from '@/lib/booking-time-slots'
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -112,7 +119,7 @@ export async function POST(request: Request) {
 
   const { data: platformSettings, error: settingsError } = await supabase
     .from('platform_settings')
-    .select('booking_deposit_percent, maintenance_mode')
+    .select('booking_deposit_percent, maintenance_mode, subscription_transaction_fee_percent')
     .eq('singleton', true)
     .maybeSingle()
   if (settingsError || !platformSettings) {
@@ -128,7 +135,7 @@ export async function POST(request: Request) {
 
   const { data: business, error: businessError } = await supabase
     .from('businesses')
-    .select('business_id, currency, lifecycle_status, paystack_subaccount_code, platform_fee_percent, fee_bearer')
+    .select('business_id, currency, lifecycle_status, paystack_subaccount_code, platform_fee_percent, pricing_plan, subscription_status, subscription_current_period_end')
     .eq('slug', slug)
     .maybeSingle()
   if (businessError) {
@@ -140,6 +147,19 @@ export async function POST(request: Request) {
   if (business.lifecycle_status !== 'active') {
     return Response.json({ error: 'This studio is currently suspended and cannot accept bookings.' }, { status: 409 })
   }
+  if (
+    business.pricing_plan === 'monthly_subscription' &&
+    !hasActiveMonthlySubscription(
+      business.pricing_plan,
+      business.subscription_status,
+      business.subscription_current_period_end
+    )
+  ) {
+    return Response.json(
+      { error: 'This business must activate its monthly subscription before accepting bookings.' },
+      { status: 409 }
+    )
+  }
   if (!business.paystack_subaccount_code?.trim()) {
     return Response.json(
       { error: 'This studio has not completed its Paystack settlement setup yet. Please contact the studio before booking.' },
@@ -149,12 +169,19 @@ export async function POST(request: Request) {
   if (!business.currency.startsWith('NGN')) {
     return Response.json({ error: 'Paystack checkout currently supports NGN bookings only.' }, { status: 400 })
   }
-  const platformFeePercent = Number(business.platform_fee_percent)
+  const paygFeePercent = Number(business.platform_fee_percent)
+  const subscriptionFeePercent = Number(platformSettings.subscription_transaction_fee_percent)
+  const platformFeePercent = getEffectivePlatformFeePercent(
+    business.pricing_plan,
+    business.subscription_status,
+    business.subscription_current_period_end,
+    paygFeePercent,
+    subscriptionFeePercent
+  )
   if (
     !Number.isFinite(platformFeePercent) ||
     platformFeePercent < 0 ||
-    platformFeePercent > 100 ||
-    !['account', 'subaccount'].includes(business.fee_bearer)
+    platformFeePercent > 100
   ) {
     return Response.json({ error: 'This studio has invalid Paystack fee settings.' }, { status: 503 })
   }
@@ -235,7 +262,9 @@ export async function POST(request: Request) {
   }
 
   const totalPrice = selectedAddons.reduce((total, addon) => total + addon.price, 0)
+  const totalBookingKobo = Math.round(totalPrice * 100)
   const depositPaidKobo = Math.round(totalPrice * depositPercent)
+  const platformFeeKobo = calculatePlatformFeeKobo(totalBookingKobo, platformFeePercent)
   const reference = `booka_${crypto.randomUUID()}`
   const siteUrl = (process.env.NEXT_PUBLIC_SITE_URL || new URL(request.url).origin).replace(/\/+$/, '')
   const successUrl = new URL(`/${encodeURIComponent(slug)}`, siteUrl)
@@ -257,10 +286,8 @@ export async function POST(request: Request) {
         currency: 'NGN',
         reference,
         subaccount: business.paystack_subaccount_code,
-        ...(platformFeePercent > 0
-          ? { transaction_charge: Math.round(depositPaidKobo * platformFeePercent / 100) }
-          : {}),
-        bearer: business.fee_bearer,
+        ...(platformFeeKobo > 0 ? { transaction_charge: platformFeeKobo } : {}),
+        bearer: PAYSTACK_FEE_BEARER,
         callback_url: successUrl.toString(),
         metadata: {
           booka_booking: {
@@ -277,6 +304,8 @@ export async function POST(request: Request) {
             appointment_time: appointmentTime,
             deposit_paid_kobo: depositPaidKobo,
             deposit_percent: depositPercent,
+            total_booking_kobo: totalBookingKobo,
+            platform_fee_kobo: platformFeeKobo,
           },
         },
       },
