@@ -54,7 +54,7 @@ function createTransporter() {
   }
 }
 
-async function sendEmail(to: string, subject: string, text: string, html: string) {
+export async function sendEmail(to: string, subject: string, text: string, html: string) {
   const { from, transporter } = createTransporter()
   await transporter.sendMail({ from, to, subject, text, html })
 }

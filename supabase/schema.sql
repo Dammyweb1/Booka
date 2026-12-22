@@ -510,8 +510,33 @@ alter table public.appointments
   add column if not exists balance_reminder_claimed_at timestamptz,
   add column if not exists balance_reminder_sent_at timestamptz,
   add column if not exists selected_addons jsonb not null default '[]'::jsonb,
+  add column if not exists confirmation_email_sent_at timestamptz,
   add column if not exists payment_status text not null default 'unpaid'
     check (payment_status in ('unpaid', 'paid'));
+
+create table if not exists public.email_outbox (
+  id bigint generated always as identity primary key,
+  dedupe_key text not null unique,
+  email_type text not null,
+  recipient_email text not null,
+  subject text not null,
+  text_body text not null,
+  html_body text not null,
+  status text not null default 'pending'
+    check (status in ('pending', 'processing', 'sent', 'failed')),
+  attempt_count integer not null default 0,
+  last_attempt_at timestamptz,
+  sent_at timestamptz,
+  error_message text,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists email_outbox_retry_idx
+  on public.email_outbox (status, created_at);
+
+alter table public.email_outbox enable row level security;
+revoke all on public.email_outbox from public, anon, authenticated;
+grant all on public.email_outbox to service_role;
 
 create unique index if not exists appointments_payment_reference_uidx
   on public.appointments (payment_reference)

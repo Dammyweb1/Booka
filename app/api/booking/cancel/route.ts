@@ -2,7 +2,6 @@ import { randomUUID } from 'node:crypto'
 import { createClient } from '@supabase/supabase-js'
 import { getCancellationDeadline, verifyBookingCancellationToken } from '@/lib/booking-cancellation'
 import {
-  sendCustomerCancellationEmail,
   sendOwnerBookingAlerts,
   type BookingAlertBusiness,
   type BookingAlertDetails,
@@ -285,11 +284,20 @@ export async function POST(request: Request) {
 
   const ownerDeliveryFailures = await sendOwnerBookingAlerts('cancelled', booking, alertBusiness)
   let customerEmailFailed = false
-  try {
-    await sendCustomerCancellationEmail(booking, business.business_name)
-  } catch (emailError) {
+  const cancellationText = `Your booking with ${business.business_name} has been cancelled.\n\nBooking reference: ${booking.id}\nService: ${booking.serviceName}\nDate and time: ${booking.appointmentDate} at ${booking.appointmentTime}\n\nNo refund is issued automatically. Contact Booka support to request a refund for this paid booking.`
+  const cancellationHtml = `<p>Your booking with <strong>${business.business_name}</strong> has been cancelled.</p><ul><li>Booking reference: ${booking.id}</li><li>Service: ${booking.serviceName}</li><li>Date and time: ${booking.appointmentDate} at ${booking.appointmentTime}</li></ul><p>No refund is issued automatically. Contact Booka support to request a refund for this paid booking.</p>`
+  const { error: outboxError } = await supabase.from('email_outbox').upsert({
+    dedupe_key: `booking-cancellation:${booking.id}:customer`,
+    email_type: 'booking_cancellation',
+    recipient_email: booking.clientEmail,
+    subject: `Booking cancelled - ${business.business_name}`,
+    text_body: cancellationText,
+    html_body: cancellationHtml,
+    status: 'pending',
+  }, { onConflict: 'dedupe_key', ignoreDuplicates: true })
+  if (outboxError) {
     customerEmailFailed = true
-    console.error('Could not send booking cancellation confirmation:', emailError)
+    console.error('Could not queue booking cancellation confirmation:', outboxError.message)
   }
 
   return Response.json({

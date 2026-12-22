@@ -34,7 +34,7 @@ export async function POST(request: Request) {
   })
   const { data: appointment, error } = await supabase
     .from('appointments')
-    .select('id, business_id, status, client_name, client_phone, client_email, service_name, selected_addons, appointment_date, appointment_time, amount, deposit_paid_kobo, payment_status, payment_method')
+    .select('id, business_id, status, client_name, client_phone, client_email, service_name, selected_addons, appointment_date, appointment_time, amount, deposit_paid_kobo, payment_status, payment_method, confirmation_email_sent_at')
     .eq('payment_reference', body.reference)
     .maybeSingle()
   if (error) {
@@ -47,14 +47,16 @@ export async function POST(request: Request) {
 
   let cancellationUrl: string | null = null
   let cancellationDeadline: string | null = null
+  let businessName = ''
   const { data: business, error: businessError } = await supabase
     .from('businesses')
-    .select('business_id, cancellation_window')
+    .select('business_id, business_name, cancellation_window')
     .eq('business_id', appointment.business_id)
     .maybeSingle()
   if (businessError) {
     console.error('Could not load business cancellation settings:', businessError.message)
   } else if (business) {
+    businessName = business.business_name
     try {
       const deadline = getCancellationDeadline(
         appointment.appointment_date,
@@ -77,6 +79,24 @@ export async function POST(request: Request) {
     } catch (cancellationError) {
       console.error('Could not create booking cancellation link:', cancellationError)
     }
+  }
+
+  if (!appointment.confirmation_email_sent_at && businessName && appointment.client_email) {
+    const cancelText = cancellationUrl
+      ? `To cancel, visit: ${cancellationUrl}\nYour cancellation link is valid until the cancellation deadline. No refund is issued automatically. Contact Booka support to request a refund for this paid booking.`
+      : `The online cancellation window has closed. Contact ${businessName} directly if you need to change your booking.`
+    const text = `Your booking with ${businessName} is confirmed.\n\nService: ${appointment.service_name}\nDate and time: ${appointment.appointment_date} at ${appointment.appointment_time}\nBooking reference: ${appointment.id}\n\n${cancelText}`
+    const html = `<p>Your booking with <strong>${businessName}</strong> is confirmed.</p><ul><li>Service: ${appointment.service_name}</li><li>Date and time: ${appointment.appointment_date} at ${appointment.appointment_time}</li><li>Booking reference: ${appointment.id}</li></ul><p>${cancelText.replace(/\n/g, '<br>')}</p>`
+    const { error: outboxError } = await supabase.from('email_outbox').upsert({
+      dedupe_key: `booking-confirmation:${appointment.id}`,
+      email_type: 'booking_confirmation',
+      recipient_email: appointment.client_email,
+      subject: `Booking confirmed - ${businessName}`,
+      text_body: text,
+      html_body: html,
+      status: 'pending',
+    }, { onConflict: 'dedupe_key', ignoreDuplicates: true })
+    if (outboxError) console.error('Could not queue fallback booking confirmation email:', outboxError.message)
   }
 
   return Response.json({
